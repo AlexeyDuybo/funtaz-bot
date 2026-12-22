@@ -71,10 +71,16 @@ async function run() {
     wrangler('d1','migrations','apply',db,'--remote');
     query(`INSERT INTO employees(telegram_id,name,name_key,is_admin) VALUES (${tester.id},'Тестовый механик','тестовый механик',1)
       ON CONFLICT(telegram_id) DO UPDATE SET name_key='тестовый механик',is_admin=1 WHERE name='Тестовый механик'`);
+    const allowed=[tester.id,mechanic.id,stranger.id];
+    if (config.manualId!==undefined) {
+      if (!Number.isSafeInteger(config.manualId) || config.manualId<=0 || config.ids.includes(config.manualId))
+        throw Error('Invalid manual tester');
+      allowed.push(config.manualId);
+    }
     const path = '.secrets/deploy.json';
     await writeFile(path, JSON.stringify({
       ...await credentials(config.sheet),
-      BOT_TOKEN:app.token, TESTER_ID:[tester.id,mechanic.id,stranger.id].join(','), WEBHOOK_SECRET:config.secret,
+      BOT_TOKEN:app.token, TESTER_ID:allowed.join(','), WEBHOOK_SECRET:config.secret,
     }), {flag:'wx',mode:0o600});
     let output;
     try {
@@ -101,12 +107,17 @@ async function run() {
     await sleep(1100);
     await ask(bots,'🔴 Я ушёл');
   }
+  const [others]=query(`SELECT count(*) AS total,
+    count(*) FILTER (WHERE json_extract(state,'$.day')=date('now','-18 hours')
+      AND json_extract(state,'$.status')='present') AS present
+    FROM employees WHERE telegram_id<>${tester.id}`);
+  const summary=(present,total)=>`На месте: ${others.present+present} из ${others.total+total}\n`;
   const before = count();
   for (const [text, expected] of [
     ['🟢 Пришёл — Цех №1','✅ Вы на работе · Цех №1'],
-    ['/status','На месте: 1 из 1'],
+    ['/status',summary(1,1)],
     ['🔴 Я ушёл','✅ Вы ушли'],
-    ['/status','На месте: 0 из 1'],
+    ['/status',summary(0,1)],
     ['/subscriptions','О чём сообщать?'],
     ['/reminder','08:30 МСК'],
     ['⚙️ Ещё','⚙️ Ещё'],
@@ -160,13 +171,16 @@ async function run() {
     ['🔄 Сменить цех','Выберите цех'],
     ['Цех №2','✅ Вы на работе · Цех №2'],
     ['Цех №2','Вы на работе · Цех №2'],
-    ['/status','🔧 Цех №2 — 1\n• Механик E2E'],
+    ['/status','🔧 Цех №2 — '],
     ['🔴 Я ушёл','✅ Вы ушли'],
     ['🔄 Сменить цех','Вы ушли'],
     ['🟢 Пришёл без цеха','✅ Вы на работе · Без цеха'],
   ]) {
     await sleep(1100);
     const {text} = await ask(employee,command);
+    if (command==='/status' && !text.split('\n\n').some(group=>
+      group.startsWith(expected) && group.split('\n').includes('• Механик E2E')))
+      throw Error('Mechanic missing from workshop 2');
     if (!text.includes(expected) || text.startsWith('✅')!==expected.startsWith('✅'))
       throw Error(`Unexpected employee response: ${command}`);
   }
@@ -177,7 +191,7 @@ async function run() {
   if (notifications.length!==4 || expected.some((s,i)=>!notifications[i].text?.startsWith(s)))
     throw Error(`Unexpected subscriber notifications: ${notifications.length}`);
   const status = await ask(bots,'/status');
-  if (!status.text.includes('На месте: 1 из 2') || !status.text.includes('• Механик E2E'))
+  if (!status.text.includes(summary(1,2)) || !status.text.includes('• Механик E2E'))
     throw Error('Admin cannot see mechanic status');
   const audit = query('SELECT id,action FROM audit ORDER BY id DESC LIMIT 2').reverse();
   if (audit.length!==2 || audit[0].action!=='Выдача приглашения' || audit[1].action!=='Активация приглашения')

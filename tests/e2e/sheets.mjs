@@ -11,7 +11,7 @@ export async function credentials(id) {
 export async function checkSheets(id,firstEvent,firstAudit) {
   const sheets = await sheetsApi(await credentials(id));
   const deadline = Date.now()+120000;
-  const ranges = ['Сейчас!A2:E3',`История!A${firstEvent+1}:E${firstEvent+7}`,`Аудит!A${firstAudit+1}:F${firstAudit+2}`];
+  const ranges = ['Сейчас!A2:E',`История!A${firstEvent+1}:E${firstEvent+7}`,`Аудит!A${firstAudit+1}:F${firstAudit+2}`];
   const query = new URLSearchParams();
   for (const range of ranges) query.append('ranges',range);
   while (Date.now()<deadline) {
