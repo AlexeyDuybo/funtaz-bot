@@ -8,12 +8,15 @@ import { admin } from './telegram/admin';
 import { list } from './telegram/list';
 import { actions, arrivals, main, more, settings } from './telegram/menu';
 
-interface Env {
+import { sync } from './integrations/google-sheets/sync';
+import { writeSheets, type Credentials } from './integrations/google-sheets/api';
+
+interface Env extends Partial<Credentials> {
   DB: D1Database;
   BOT_TOKEN: string;
   WEBHOOK_SECRET: string;
   TESTER_ID: string;
-  SHEET_ID?: string;
+
 }
 
 function delivery(bot:Bot) {
@@ -96,7 +99,12 @@ function application(env:Env) {
 
 export default {
   async scheduled(event:ScheduledController, env:Env) {
-    await remind(env.DB,event.scheduledTime,delivery(new Bot(env.BOT_TOKEN)));
+    const {SHEET_ID, GOOGLE_EMAIL, GOOGLE_KEY} = env;
+    if (!SHEET_ID || !GOOGLE_EMAIL || !GOOGLE_KEY) throw Error('Sheets not configured');
+    await Promise.all([
+      remind(env.DB,event.scheduledTime,delivery(new Bot(env.BOT_TOKEN))),
+      sync(env.DB,event.scheduledTime,blocks=>writeSheets({SHEET_ID,GOOGLE_EMAIL,GOOGLE_KEY},blocks)),
+    ]);
   },
   async fetch(request:Request, env:Env) {
     if (request.method!=='POST' || new URL(request.url).pathname!=='/telegram') return new Response(null,{status:404});

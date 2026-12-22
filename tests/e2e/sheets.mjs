@@ -1,40 +1,28 @@
 import { readFile } from 'node:fs/promises';
-import { randomUUID, sign } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { sheetsApi } from '../../src/integrations/google-sheets/api.ts';
 
-// Local connectivity probe. No Google credentials are passed to the Worker.
-export async function checkSheets(id, events) {
+export async function credentials(id) {
   if (!id || id !== process.env.GOOGLE_TEST_SPREADSHEET_ID) throw Error('Wrong spreadsheet');
   const key = JSON.parse(await readFile(process.env.GOOGLE_SERVICE_ACCOUNT_FILE,'utf8'));
-  const encode = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
-  const iat = Math.floor(Date.now()/1000);
-  const aud = 'https://oauth2.googleapis.com/token';
-  const data = encode({alg:'RS256',typ:'JWT'}) + '.' + encode({
-    iss:key.client_email, scope:'https://www.googleapis.com/auth/spreadsheets', aud, iat, exp:iat+600,
-  });
-  const assertion = data + '.' + sign('RSA-SHA256',Buffer.from(data),key.private_key).toString('base64url');
-  const auth = await fetch(aud,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
-    body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
-  if (!auth.ok) throw Error('Google OAuth failed');
-  const token = (await auth.json()).access_token;
-  async function sheets(path, method, body) {
-    const response = await fetch('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+path,{
-      method,redirect:'error', signal:AbortSignal.timeout(15000),
-      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),
-    });
-    if (!response.ok) throw Error('Google Sheets HTTP '+response.status);
-    return response.json();
+  return {SHEET_ID:id, GOOGLE_EMAIL:key.client_email, GOOGLE_KEY:key.private_key};
+}
+
+export async function checkSheets(id,events) {
+  const sheets = await sheetsApi(await credentials(id));
+  const deadline = Date.now()+120000;
+  const ranges = ['Сейчас!A2:E2',`История!A${events[0].id+1}:E${events[1].id+1}`,'Аудит!A1:F1'];
+  const query = new URLSearchParams();
+  for (const range of ranges) query.append('ranges',range);
+  while (Date.now()<deadline) {
+    const meta = await sheets('?fields=sheets(properties(title))');
+    if (ranges.every(range=>meta.sheets.some(s=>s.properties.title===range.split('!')[0]))) {
+      const result = await sheets(`/values:batchGet?${query}`);
+      const [people,history,audit] = result.valueRanges.map(r=>r.values??[]);
+      if (people[0]?.[1]==='Ушёл' && history[0]?.[3]==='Приход' && history[1]?.[3]==='Уход'
+        && history[0][4]==='Цех №1' && audit[0]?.[3]==='Действие') return;
+    }
+    await sleep(5000);
   }
-  const batch = request => sheets(':batchUpdate','POST',{requests:[request]});
-  const title = 'E2E_' + randomUUID().replaceAll('-','');
-  const added = await batch({addSheet:{properties:{title}}});
-  const {sheetId} = added.replies[0].addSheet.properties;
-  try {
-    const path = '/values/'+title+'!A1:B2';
-    const values = events.map(e=>[String(e.id),e.action]);
-    await sheets(path+'?valueInputOption=RAW','PUT',{values});
-    const result = await sheets(path,'GET');
-    if (JSON.stringify(result.values)!==JSON.stringify(values)) throw Error('Sheets mismatch');
-  } finally {
-    await batch({deleteSheet:{sheetId}});
-  }
+  throw Error('Sheets sync timeout');
 }

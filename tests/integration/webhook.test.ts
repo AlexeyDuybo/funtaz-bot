@@ -2,6 +2,8 @@ import { env, applyD1Migrations } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { directory, type Change } from '../../src/modules/employees/directory';
 import { notify, remind } from '../../src/modules/notifications/delivery';
+import { sync } from '../../src/integrations/google-sheets/sync';
+import { writeSheets, type Block } from '../../src/integrations/google-sheets/api';
 import worker from '../../src';
 import { attendance } from '../../src/db/attendance';
 import { mark } from '../../src/modules/attendance/mark';
@@ -12,7 +14,8 @@ const message = {from:user,chat:{type:'private',id:42},message_id:7,date:1,text:
 const calls: string[] = [];
 
 beforeEach(async () => {
-  await env.DB.exec(`DROP TABLE IF EXISTS audit;
+  await env.DB.exec(`DROP TABLE IF EXISTS sheet_progress;
+    DROP TABLE IF EXISTS audit;
     DROP TABLE IF EXISTS invitations;
     DROP TABLE IF EXISTS employees;
     DROP TABLE IF EXISTS attendance_history;
@@ -146,4 +149,55 @@ test('old reminder cannot mark attendance and a duplicate callback cannot toggle
   expect((await send(update)).status).toBe(200);
   await send(update);
   expect((await directory(env.DB).get(42))?.arrive).toBe(1);
+});
+
+test('lost Sheets response rewrites the same rows; no work without changes; daily reset has no event', async()=>{
+  const now=Date.parse('2026-12-22T17:59:00Z');
+  const store=attendance(env.DB);
+  await mark(store,42,{type:'arrive',workshop:1},now,11);
+  await directory(env.DB).invite((await store.find(42))!.id,'=1+1',12);
+  const writes:Block[][]=[];
+  const write=async(blocks:Block[])=>{writes.push(blocks);};
+  await expect(sync(env.DB,now,async blocks=>{
+    await write(blocks);
+    throw Error('timeout');
+  })).rejects.toThrow('timeout');
+  await Promise.all([sync(env.DB,now,write),sync(env.DB,now,write)]);
+  await sync(env.DB,now,write);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[0][0].rows[1]).toEqual(['Тест','На месте','Цех №1','20:59','']);
+  expect(writes[0][2].rows[1][4]).toBe('=1+1');
+  await sync(env.DB,now+60000,write);
+  expect(writes[2][0].rows[1]).toEqual(['Тест','Не отмечался','','','']);
+  expect(writes[2][1].rows).toHaveLength(0);
+  await mark(store,42,{type:'late'},now+61000,13);
+  await sync(env.DB,now+120000,write);
+  expect(writes[3][1].start).toBe(2);
+  expect(writes[3][1].rows[0][3]).toBe('Опоздание');
+});
+
+test('Workers accepts Google requests, does not follow redirects and writes names as literal strings', async()=>{
+  const keys=await crypto.subtle.generateKey({
+    name:'RSASSA-PKCS1-v1_5',hash:'SHA-256',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),
+  },true,['sign','verify']);
+  if (!('privateKey' in keys)) throw Error('Expected RSA key pair');
+  const bytes=await crypto.subtle.exportKey('pkcs8',keys.privateKey);
+  if (!(bytes instanceof ArrayBuffer)) throw Error('Expected PKCS8 bytes');
+  const credentials={SHEET_ID:'local',GOOGLE_EMAIL:'test@example.invalid',
+    GOOGLE_KEY:btoa(String.fromCharCode(...new Uint8Array(bytes)))};
+  let body='';
+  vi.stubGlobal('fetch',async(url:string,init:RequestInit)=>{
+    const request=new Request(url,init);
+    expect(request.redirect).toBe('manual');
+    if (url.endsWith('/token')) return Response.json({access_token:'fake'});
+    if (request.method==='GET') return Response.json({sheets:[]});
+    body=await request.text();
+    return Response.json({});
+  });
+  await writeSheets(credentials,[{title:'Сейчас',start:0,rows:[['=1+1']]}]);
+  expect(body).toContain('"stringValue":"=1+1"');
+  expect(body).not.toContain('formulaValue');
+  vi.stubGlobal('fetch',async()=>new Response(null,{status:302}));
+  await expect(writeSheets(credentials,[])).rejects.toThrow('Google OAuth failed');
 });

@@ -4,10 +4,14 @@ export const config = JSON.parse(await readFile('.secrets/test.json', 'utf8'));
 
 function api(token) {
   return async (method, body = {}) => {
-    const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+    const request = () => fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
       headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
-    }).catch(() => { throw Error(`Telegram unavailable: ${method}`); });
+    });
+    // Retry transport errors on reads only. A lost sendMessage reply may mean delivery succeeded.
+    let response = await request().catch(() => null);
+    if (!response && method.startsWith('get')) response = await request().catch(() => null);
+    if (!response) throw Error(`Telegram unavailable: ${method}`);
     const data = await response.json();
     if (!data.ok) throw Error(`${method}: HTTP ${response.status}`);
     return data.result;

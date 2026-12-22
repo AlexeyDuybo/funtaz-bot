@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile, rm } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { checkSheets } from './sheets.mjs';
+import { checkSheets, credentials } from './sheets.mjs';
 import { config, connect, ask } from './telegram.mjs';
 
 const db = 'funtaz-test';
@@ -45,6 +45,7 @@ async function run() {
       ON CONFLICT(telegram_id) DO UPDATE SET name_key='тестовый механик',is_admin=1 WHERE name='Тестовый механик'`);
     const path = '.secrets/deploy.json';
     await writeFile(path, JSON.stringify({
+      ...await credentials(config.sheet),
       BOT_TOKEN:app.token, TESTER_ID:String(tester.id), WEBHOOK_SECRET:config.secret,
     }), {flag:'wx',mode:0o600});
     let output;
@@ -90,8 +91,9 @@ async function run() {
   const events = query('SELECT id,action FROM attendance_history ORDER BY id DESC LIMIT 2').reverse();
   if (events.map(e=>e.action).join() !== 'arrive,leave') throw Error('Wrong D1 actions');
   console.log('Telegram → Worker → D1 → Telegram OK');
-  await checkSheets(config.sheet, events).catch(() => { throw Error('Sheets probe failed'); });
-  console.log('Google Sheets: запись и чтение событий во временном листе OK');
+  console.log('Ожидание синхронизации D1 → Sheets');
+  await checkSheets(config.sheet,events);
+  console.log('Google Sheets: статус, история и заголовки аудита OK');
 }
 
 run().catch(error => { console.error(error.message); process.exitCode = 1; });
