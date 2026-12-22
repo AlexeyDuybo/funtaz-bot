@@ -113,24 +113,41 @@ test('workshop keyboard, back, removal, legacy callback and stale choices', asyn
   let id=0;
   const press=async(text:string)=>{
     expect((await send({update_id:++id,message:{...message,text}})).status).toBe(200);
-    return replies.at(-1)!.reply_markup.keyboard.flat().map(b=>b.text);
+    const rows=replies.at(-1)!.reply_markup.keyboard.map(row=>row.map(b=>b.text));
+    if (!rows.flat().includes('Назад')) expect(rows).toContainEqual(['🟠 10 мин','🟠 15 мин','🟠 30+ мин']);
+    return rows.flat();
   };
   expect(await press('🔄 Сменить цех')).toContain(message.text);
-  expect(await press(message.text)).toContain('🟠 Опаздываю');
+  expect(await press(message.text)).toContain('🟠 10 мин');
   expect(await press('🔄 Сменить цех')).toEqual(['Цех №1','Цех №2','Без цеха','Назад']);
   expect(await press('Назад')).toContain('🔴 Я ушёл');
   await send({update_id:++id,callback_query:{id:'old',from:user,message,data:'move:2',chat_instance:'1'}});
   await press('🔄 Сменить цех');
   expect(await press('Без цеха')).toContain('🔴 Я ушёл');
-  expect(await press('🔴 Я ушёл')).toContain('🟠 Опаздываю');
+  expect(await press('🔴 Я ушёл')).toContain('🟠 10 мин');
   expect(await press('Цех №1')).toContain(message.text);
-  expect(await press('🟠 Опаздываю')).toContain('🟠 Опаздываю');
+  expect(await press('🟠 10 мин')).toContain('🟠 10 мин');
   await press(message.text);
-  expect(await press('🟠 Опаздываю')).not.toContain('🔄 Сменить цех');
-  await press('🟠 Опаздываю');
+  expect(await press('🟠 10 мин')).not.toContain('🔄 Сменить цех');
+  await press('🟠 10 мин');
   expect(await env.DB.prepare("SELECT count(*) AS n FROM attendance_history WHERE action='late'").first('n')).toBe(2);
   const history=await env.DB.prepare('SELECT workshop FROM attendance_history WHERE action=\'move\' ORDER BY id').all();
   expect(history.results).toEqual([{workshop:2},{workshop:null}]);
+});
+
+test('delay estimates share one group and only a changed estimate adds history',async()=>{
+  await env.DB.prepare("INSERT INTO employees(telegram_id,name,name_key) VALUES (43,'Костя','костя')").run();
+  const store=attendance(env.DB);
+  const now=Date.now();
+  await mark(store,43,{type:'late',delay:'30+'},now,1);
+  await mark(store,42,{type:'late',delay:'15'},now,2);
+  await mark(store,42,{type:'late',delay:'10'},now,3);
+  await mark(store,42,{type:'late',delay:'10'},now,4);
+  const {interact}=telegramDialog();
+  const reply=await interact('/status',false);
+  expect(reply?.text).toContain('🟠 Опаздывают — 2\n• Костя 30+\n• Тест 10');
+  const history=await env.DB.prepare('SELECT delay FROM attendance_history ORDER BY id').raw();
+  expect(history).toEqual([['30+'],['15'],['10']]);
 });
 
 test('emulated refresh answers callback and updates the list', async () => {
@@ -143,7 +160,7 @@ test('emulated refresh answers callback and updates the list', async () => {
 test('history failure rolls back both state and update claim', async () => {
   const store = attendance(env.DB);
   await env.DB.prepare('DROP TABLE attendance_history').run();
-  await expect(mark(store,42,{type:'late'},1,4)).rejects.toThrow();
+  await expect(mark(store,42,{type:'late',delay:'15'},1,4)).rejects.toThrow();
   expect((await store.find(42))?.state).toBeNull();
   expect(await env.DB.prepare('SELECT * FROM processed_updates').first()).toBeNull();
 });
@@ -173,7 +190,7 @@ test('confirmation binds target and permissions; history survives removal; rejoi
   await people.join(43,token,2);
   const user=(await people.get(43))!;
   await people.toggle(user.id,'late',3);
-  await mark(attendance(env.DB),43,{type:'late'},1,4);
+  await mark(attendance(env.DB),43,{type:'late',delay:'15'},1,4);
   let update=5;
   async function change(kind:Change, target:number, name?:string) {
     const row=(await people.get(target))!;
@@ -288,7 +305,7 @@ test('weekend reminders cover all statuses once each day, excluding opted-out em
   const saturday=Date.parse('2026-12-26T05:30:00Z');
   await env.DB.exec("INSERT INTO employees(telegram_id,name,name_key,reminder) VALUES (43,'A','a',1),(44,'B','b',1),(45,'C','c',1),(46,'D','d',1)");
   const store=attendance(env.DB);
-  await mark(store,44,{type:'late'},saturday-60000,1);
+  await mark(store,44,{type:'late',delay:'15'},saturday-60000,1);
   await mark(store,45,{type:'arrive',workshop:2},saturday-60000,2);
   await mark(store,46,{type:'arrive',workshop:null},saturday-60000,3);
   await mark(store,46,{type:'leave'},saturday-1000,4);
@@ -312,7 +329,7 @@ test('notifications exclude sender and moves, isolate failures, deduplicate sett
   const now=Date.parse('2026-12-26T05:30:00Z');
   const sent:number[]=[];
   const deliver=async(id:number)=>{sent.push(id);if(id===43) throw Error('offline');};
-  await notify(env.DB,admin.id,admin.name,{type:'late'},now,deliver);
+  await notify(env.DB,admin.id,admin.name,{type:'late',delay:'15'},now,deliver);
   await notify(env.DB,admin.id,admin.name,{type:'move',workshop:1},now,deliver);
   expect(sent.sort()).toEqual([43,44]);
   sent.length=0;
@@ -353,10 +370,11 @@ test('lost Sheets response rewrites the same rows; no work without changes; dail
   await sync(env.DB,now+60000,write);
   expect(writes[2][0].rows[1]).toEqual(['Тест','Не отмечался','','','']);
   expect(writes[2][1].rows).toHaveLength(0);
-  await mark(store,42,{type:'late'},now+61000,13);
+  await mark(store,42,{type:'late',delay:'15'},now+61000,13);
   await sync(env.DB,now+120000,write);
   expect(writes[3][1].start).toBe(2);
-  expect(writes[3][1].rows[0][3]).toBe('Опоздание');
+  expect(writes[3][0].rows[1][1]).toBe('Опаздывает на 15 мин');
+  expect(writes[3][1].rows[0][3]).toBe('Опоздание на 15 мин');
 });
 
 test('Workers accepts Google requests, does not follow redirects and writes names as literal strings', async()=>{

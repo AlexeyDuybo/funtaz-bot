@@ -8,9 +8,10 @@ export function clock(now:number) {
 
 export async function notify(db:D1Database, actor:number, name:string, action:Action, now:number, send:Deliver) {
   if (action.type==='move') return;
-  let text = `🟠 ${name} опаздывает`;
-  if (action.type==='leave') text = `🔴 ${name} ушёл · ${clock(now)}`;
-  if (action.type==='arrive') {
+  let text: string;
+  if (action.type==='late') text = `🟠 ${name} опаздывает на ${action.delay} мин`;
+  else if (action.type==='leave') text = `🔴 ${name} ушёл · ${clock(now)}`;
+  else {
     const place = action.workshop ? `Цех №${action.workshop}` : 'Без цеха';
     text = `🟢 ${name} на месте · ${place} · ${clock(now)}`;
   }

@@ -50,7 +50,7 @@ function application(env:Env) {
     if (!me) return void await ctx.reply(invite
       ? 'Доступ закрыт. Ссылка недействительна или имя занято. Попросите администратора уточнить имя и выдать новую ссылку.'
       : 'Доступ закрыт. Попросите администратора выдать приглашение.');
-    if (invite || text==='/start' || text==='Назад' || data==='back') {
+    if (invite || text==='/start' || text==='🟠 Опаздываю' || text==='Назад' || data==='back') {
       if (me.dialog) await employees.dialog(me.id,null);
       return void await main(ctx,me);
     }

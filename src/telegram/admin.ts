@@ -44,7 +44,7 @@ export async function admin(ctx: Context, db: Directory, me: Member) {
         menu.row().text(labels[role],`${role}:${target.id}`).row().text(labels.remove,`remove:${target.id}`);
       }
       const state = current(JSON.parse(target.state??'null'),Date.now());
-      const status = {unmarked:'Не отмечался',present:'На месте',left:'Ушёл',late:'Опаздывает'}[state.status];
+      const status = {unmarked:'Не отмечался',present:'На месте',left:'Ушёл',late:state.status==='late' && state.delay ? `Опаздывает на ${state.delay} мин` : 'Опаздывает'}[state.status];
       return reply([target.name,target.is_admin?'Администратор':'Сотрудник',status].join('\n'),menu);
     }
     const dialog:Dialog = {kind:match[1] as Change,target:target.id,previous:target.name,admin:target.is_admin};

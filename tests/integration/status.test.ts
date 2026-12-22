@@ -6,7 +6,7 @@ const arrive = { type: 'arrive', workshop: 1 } as const;
 
 test('five changes, four notifications, no previous departure on return', () => {
   const actions: Action[] = [
-    { type: 'late' }, arrive, { type: 'move', workshop: 2 },
+    { type: 'late', delay: '10' }, arrive, { type: 'move', workshop: 2 },
     { type: 'leave' }, { type: 'arrive', workshop: null },
   ];
   let state: State | null = null;
@@ -23,16 +23,16 @@ test('five changes, four notifications, no previous departure on return', () => 
 });
 
 test('reject repeats and stale keys; only an explicit move can change workshop', () => {
-  const late = transition(null, { type: 'late' }, start)!.next;
+  const late = transition(null, { type: 'late', delay: '10' }, start)!.next;
   const present = transition(late, arrive, start)!.next;
   const left = transition(present, { type: 'leave' }, start)!.next;
   for (const state of [null, late, left]) {
     expect(transition(state, { type: 'leave' }, start)).toBeNull();
     expect(transition(state, { type: 'move', workshop: 1 }, start)).toBeNull();
   }
-  expect(transition(late, { type: 'late' }, start)).toBeNull();
+  expect(transition(late, { type: 'late', delay: '10' }, start)).toBeNull();
   for (const state of [present, left]) {
-    expect(transition(state, { type: 'late' }, start)).toEqual({next:late,notification:'late'});
+    expect(transition(state, { type: 'late', delay: '10' }, start)).toEqual({next:late,notification:'late'});
   }
   expect(transition(present, arrive, start + 1)).toBeNull();
   expect(transition(present, { type: 'arrive', workshop: 2 }, start + 1)).toBeNull();

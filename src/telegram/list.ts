@@ -9,7 +9,7 @@ export async function list(db: D1Database, now: number) {
     const s = current(row.state && JSON.parse(row.state), now);
     if (s.status === 'present') total++;
     const i = s.status === 'present' ? (s.workshop ?? 3) - 1 : { late: 3, left: 4, unmarked: 5 }[s.status];
-    names[i].push(row.name);
+    names[i].push(s.status==='late' && s.delay ? `${row.name} ${s.delay}` : row.name);
   }
   const timeZone = 'Europe/Moscow';
   const date = new Date(now);

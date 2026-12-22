@@ -1,4 +1,4 @@
-import { current, workDay, type Action } from '../../modules/attendance/status';
+import { current, workDay, type Action, type Delay } from '../../modules/attendance/status';
 import { clock } from '../../modules/notifications/delivery';
 import type { Block } from './api';
 
@@ -8,7 +8,7 @@ const actions = {arrive:'Приход',move:'Смена цеха',leave:'Ухо�
 const statuses = {present:'На месте',left:'Ушёл',late:'Опаздывает',unmarked:'Не отмечался'};
 
 interface Progress { version:number; history_id:number; audit_id:number }
-interface Event { id:number; at:number; action:Action['type']; name:string; workshop:number|null }
+interface Event { id:number; at:number; action:Action['type']; name:string; workshop:number|null; delay:Delay|null }
 interface Audit { id:number; at:number; actor:string; action:string; target:string; details:string }
 
 function journal(title:string, cursor:number, header:string[], rows:string[][]):Block {
@@ -35,13 +35,14 @@ export async function sync(db:D1Database, now:number, write:(blocks:Block[])=>Pr
     const records = audit.results as Audit[];
     const rows = people.map(e=>{
       const s=current(JSON.parse(e.state??'null'),now);
-      return [e.name,statuses[s.status],s.status==='present'?workshop(s.workshop):'',
+      const status=s.status==='late' && s.delay ? `Опаздывает на ${s.delay} мин` : statuses[s.status];
+      return [e.name,status,s.status==='present'?workshop(s.workshop):'',
         'arrivedAt' in s?clock(s.arrivedAt):'',s.status==='left'?clock(s.leftAt):''];
     });
     await write([
       {title:'Сейчас',start:0,rows:[['Сотрудник','Статус','Цех','Приход','Уход'],...rows]},
       journal('История',p.history_id,['Дата','Время','Сотрудник','Действие','Цех'],
-        events.map(e=>[date(e.at),clock(e.at),e.name,actions[e.action],workshop(e.workshop)])),
+        events.map(e=>[date(e.at),clock(e.at),e.name,e.delay ? `Опоздание на ${e.delay} мин` : actions[e.action],workshop(e.workshop)])),
       journal('Аудит',p.audit_id,['Дата','Время','Кто','Действие','Над кем','Детали'],
         records.map(e=>[date(e.at),clock(e.at),e.actor,e.action,e.target,e.details])),
     ]);

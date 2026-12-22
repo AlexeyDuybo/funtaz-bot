@@ -1,10 +1,14 @@
 export type Workshop = 1 | 2 | null;
+export const delays = ['10','15','30+'] as const;
+export type Delay = typeof delays[number];
 export type Action =
   | { type: 'arrive' | 'move'; workshop: Workshop }
-  | { type: 'late' | 'leave' };
+  | { type: 'late'; delay: Delay }
+  | { type: 'leave' };
 
 export type State = { day: string } & (
-  | { status: 'unmarked' | 'late' }
+  | { status: 'unmarked' }
+  | { status: 'late'; delay?: Delay } // Older marks have no estimate.
   | { status: 'present'; arrivedAt: number; workshop: Workshop }
   | { status: 'left'; arrivedAt: number; leftAt: number }
 );
@@ -26,8 +30,8 @@ export function transition(saved: State | null, action: Action, now: number) {
   let next: State;
   switch (action.type) {
     case 'late':
-      if (state.status === 'late') return null;
-      next = { day, status: 'late' };
+      if (state.status === 'late' && state.delay === action.delay) return null;
+      next = { day, status: 'late', delay: action.delay };
       break;
     case 'arrive':
       if (state.status === 'present') return null;

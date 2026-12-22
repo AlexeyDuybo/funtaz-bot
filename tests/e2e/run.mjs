@@ -62,7 +62,7 @@ async function run() {
   const {app, tester, mechanic, stranger} = bots;
   if (process.argv[2] === 'chat') {
     const text = process.argv[3] || '/status';
-    if (!['/start','/status','🔄 Сменить цех','Цех №1','Цех №2','Без цеха','Назад','🟢 Пришёл — Цех №1','🟢 Пришёл — Цех №2','🟢 Пришёл без цеха','🔴 Я ушёл','🟠 Опаздываю'].includes(text))
+    if (!['/start','/status','🔄 Сменить цех','Цех №1','Цех №2','Без цеха','Назад','🟢 Пришёл — Цех №1','🟢 Пришёл — Цех №2','🟢 Пришёл без цеха','🔴 Я ушёл','🟠 10 мин','🟠 15 мин','🟠 30+ мин'].includes(text))
       throw Error('Unsupported test command');
     const role = process.argv[4] ?? 'tester';
     if (!['tester','mechanic','stranger'].includes(role)) throw Error('Unknown test role');
@@ -165,33 +165,33 @@ async function run() {
   await checkDialogs(bots,employee);
   const offset = await cursor(tester);
   for (const [command,expected] of [
-    ['🟠 Опаздываю','✅ Вы опаздываете'],
+    ['🟠 10 мин','✅ Вы опаздываете на 10 мин'],
     ['🟢 Пришёл — Цех №1','✅ Вы на работе · Цех №1'],
     ['🔄 Сменить цех','Выберите цех'],
     ['Цех №2','✅ Вы на работе · Цех №2'],
     ['Цех №2','Вы на работе · Цех №2'],
     ['/status','🔧 Цех №2 — '],
-    ['🟠 Опаздываю','✅ Вы опаздываете'],
-    ['🟠 Опаздываю','Вы опаздываете'],
+    ['🟠 15 мин','✅ Вы опаздываете на 15 мин'],
+    ['🟠 15 мин','Вы опаздываете на 15 мин'],
     ['🟢 Пришёл — Цех №2','✅ Вы на работе · Цех №2'],
     ['🔴 Я ушёл','✅ Вы ушли'],
     ['🔄 Сменить цех','Вы ушли'],
-    ['🟠 Опаздываю','✅ Вы опаздываете'],
+    ['🟠 30+ мин','✅ Вы опаздываете на 30+ мин'],
+    ['/status','• Механик E2E 30+'],
     ['🟢 Пришёл без цеха','✅ Вы на работе · Без цеха'],
   ]) {
     await sleep(1100);
     const {text} = await ask(employee,command);
-    if (command==='/status' && !text.split('\n\n').some(group=>
-      group.startsWith(expected) && group.split('\n').includes('• Механик E2E')))
-      throw Error('Mechanic missing from workshop 2');
+    if (expected.startsWith('🔧')) checkList(text,expected,'Механик E2E');
+    if (expected.startsWith('•')) checkList(text,'🟠 Опаздывают — ','Механик E2E 30+');
     if (!text.includes(expected) || text.startsWith('✅')!==expected.startsWith('✅'))
       throw Error(`Unexpected employee response: ${command}`);
   }
   const notifications = (await tester.call('getUpdates',{offset}))
     .map(u=>u.message).filter(m=>m?.from.id===app.id && m.chat.type==='private' && m.text?.includes('Механик E2E'));
-  const expected = ['🟠 Механик E2E опаздывает','🟢 Механик E2E на месте · Цех №1',
-    '🟠 Механик E2E опаздывает','🟢 Механик E2E на месте · Цех №2',
-    '🔴 Механик E2E ушёл','🟠 Механик E2E опаздывает','🟢 Механик E2E на месте · Без цеха'];
+  const expected = ['🟠 Механик E2E опаздывает на 10 мин','🟢 Механик E2E на месте · Цех №1',
+    '🟠 Механик E2E опаздывает на 15 мин','🟢 Механик E2E на месте · Цех №2',
+    '🔴 Механик E2E ушёл','🟠 Механик E2E опаздывает на 30+ мин','🟢 Механик E2E на месте · Без цеха'];
   if (notifications.length!==expected.length || expected.some((s,i)=>!notifications[i].text?.startsWith(s)))
     throw Error(`Unexpected subscriber notifications: ${notifications.length}`);
   const status = await ask(bots,'/status');
