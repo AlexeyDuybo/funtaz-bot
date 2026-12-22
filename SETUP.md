@@ -45,4 +45,4 @@ npx wrangler whoami
 - `npm run test:integration` — проверка типов, Workers Runtime, локальная D1.
 - `npm test` — локальные проверки, миграции, деплой в funtaz-test, регистрация webhook и E2E. Меняет тестовые данные.
 - `npm run test:e2e` — повтор E2E на уже развёрнутом Worker. Проверка читает листы после автоматической синхронизации. При деплое ключ сервисного аккаунта и адрес передаются как секреты тестового Worker. Используйте отдельную таблицу: Worker управляет листами «Сейчас», «История», «Аудит».
-- `npm run chat -- /status` или `npm run chat -- '🟢 Пришёл — Цех №1'` — запрос от тестового администратора. Для других ролей: `npm run chat -- /status mechanic` или `npm run chat -- /status stranger`. Не запускайте одновременно с тестами.
+- `npm run chat -- /status` или `npm run chat -- 'Цех 1'` — запрос от тестового администратора. Для других ролей: `npm run chat -- /status mechanic` или `npm run chat -- /status stranger`. Не запускайте одновременно с тестами.

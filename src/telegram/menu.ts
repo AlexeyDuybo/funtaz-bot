@@ -7,6 +7,9 @@ export const arrivals = ['🟢 Пришёл — Цех №1','🟢 Пришёл 
 export const workshops = ['Цех №1','Цех №2','Без цеха'];
 const lateButtons = delays.map(delay=>[delay,{type:'late',delay}] as const);
 export const actions = new Map<string, Action>([
+  ['🟢 Пришёл', { type:'arrive', workshop:null }],
+  ['Цех 1', { type:'arrive', workshop:1 }],
+  ['Цех 2', { type:'arrive', workshop:2 }],
   [arrivals[0], { type:'arrive', workshop:1 }],
   [arrivals[1], { type:'arrive', workshop:2 }],
   [arrivals[2], { type:'arrive', workshop:null }],
@@ -21,7 +24,7 @@ export const actions = new Map<string, Action>([
 export function mainKeyboard(present:boolean) {
   const menu = new Keyboard().resized().persistent();
   if (present) menu.text('🔴 Я ушёл').row().text('🔄 Сменить цех').row();
-  else for (const label of arrivals) menu.text(label).row();
+  else menu.text('🟢 Пришёл').text('Цех 1').text('Цех 2').row();
   menu.text('🟠 Опаздываю');
   for (const delay of delays) menu.text(delay);
   menu.row();

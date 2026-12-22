@@ -11,7 +11,7 @@ import { mark } from '../../src/modules/attendance/mark';
 
 const bindings = { DB: env.DB, TESTER_ID:'42', BOT_TOKEN:'123:fake', WEBHOOK_SECRET:'local' };
 const user = {id:42,first_name:'Tester',is_bot:true};
-const message = {from:user,chat:{type:'private',id:42},message_id:7,date:1,text:'🟢 Пришёл — Цех №1'};
+const message = {from:user,chat:{type:'private',id:42},message_id:7,date:1,text:'Цех 1'};
 const calls: string[] = [];
 
 beforeEach(async () => {
@@ -115,6 +115,7 @@ test('workshop keyboard, back, removal, legacy callback and stale choices', asyn
     expect((await send({update_id:++id,message:{...message,text}})).status).toBe(200);
     const rows=replies.at(-1)!.reply_markup.keyboard.map(row=>row.map(b=>b.text));
     if (!rows.flat().includes('Назад')) expect(rows).toContainEqual(['🟠 Опаздываю','10','15','30+']);
+    if (rows.flat().includes('Цех 1')) expect(rows[0]).toEqual(['🟢 Пришёл','Цех 1','Цех 2']);
     return rows.flat();
   };
   expect(await press('🔄 Сменить цех')).toContain(message.text);
@@ -132,6 +133,9 @@ test('workshop keyboard, back, removal, legacy callback and stale choices', asyn
   await press(message.text);
   expect(await press('10')).not.toContain('🔄 Сменить цех');
   await press('🟠 10 мин');
+  await press('🟢 Пришёл');
+  await press('Цех 2');
+  expect((await attendance(env.DB).find(42))?.state).toMatchObject({status:'present',workshop:null});
   expect(await env.DB.prepare("SELECT count(*) AS n FROM attendance_history WHERE action='late'").first('n')).toBe(2);
   const history=await env.DB.prepare('SELECT workshop FROM attendance_history WHERE action=\'move\' ORDER BY id').all();
   expect(history.results).toEqual([{workshop:2},{workshop:null}]);
