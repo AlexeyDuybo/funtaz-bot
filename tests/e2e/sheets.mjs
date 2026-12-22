@@ -11,7 +11,7 @@ export async function credentials(id) {
 export async function checkSheets(id,firstEvent,firstAudit) {
   const sheets = await sheetsApi(await credentials(id));
   const deadline = Date.now()+120000;
-  const ranges = ['Сейчас!A2:E3',`История!A${firstEvent+1}:E${firstEvent+6}`,`Аудит!A${firstAudit+1}:F${firstAudit+2}`];
+  const ranges = ['Сейчас!A2:E3',`История!A${firstEvent+1}:E${firstEvent+7}`,`Аудит!A${firstAudit+1}:F${firstAudit+2}`];
   const query = new URLSearchParams();
   for (const range of ranges) query.append('ranges',range);
   while (Date.now()<deadline) {
@@ -21,8 +21,8 @@ export async function checkSheets(id,firstEvent,firstAudit) {
       const [people,history,audit] = result.valueRanges.map(r=>r.values??[]);
       if (people.some(r=>r[0]==='Механик E2E' && r[1]==='На месте') &&
         people.some(r=>r[0]==='Тестовый механик' && r[1]==='Ушёл') &&
-        history.map(r=>r[3]).join() === 'Приход,Уход,Опоздание,Приход,Уход,Приход' &&
-        history[0][4]==='Цех №1' && history[3][4]==='Цех №1' &&
+        history.map(r=>r[3]).join() === 'Приход,Уход,Опоздание,Приход,Смена цеха,Уход,Приход' &&
+        history[0][4]==='Цех №1' && history[3][4]==='Цех №1' && history[4][4]==='Цех №2' &&
         audit[0]?.[3]==='Выдача приглашения' && audit[1]?.[3]==='Активация приглашения' &&
         audit.every(r=>r[4]==='Механик E2E')) return;
     }

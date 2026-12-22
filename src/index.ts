@@ -1,12 +1,12 @@
-import { Bot, InlineKeyboard } from 'grammy';
+import { Bot, InlineKeyboard, Keyboard } from 'grammy';
 import { attendance } from './db/attendance';
 import { mark } from './modules/attendance/mark';
-import { workDay, type Action } from './modules/attendance/status';
+import { current, workDay, type Action } from './modules/attendance/status';
 import { directory, type Setting } from './modules/employees/directory';
 import { notify, remind } from './modules/notifications/delivery';
 import { admin } from './telegram/admin';
 import { list } from './telegram/list';
-import { actions, arrivals, main, more, settings } from './telegram/menu';
+import { actions, arrivals, main, more, settings, workshops } from './telegram/menu';
 
 import { sync } from './integrations/google-sheets/sync';
 import { writeSheets, type Credentials } from './integrations/google-sheets/api';
@@ -42,7 +42,7 @@ function application(env:Env) {
     if (invite) await employees.join(from.id,invite[1],id);
     const me = await employees.get(from.id);
     if (!me) return void await ctx.reply('Доступ закрыт. Попросите администратора выдать приглашение.');
-    if (invite || text==='/start' || data==='back') {
+    if (invite || text==='/start' || text==='Назад' || data==='back') {
       if (me.dialog) await employees.dialog(me.id,null);
       return void await main(ctx,me);
     }
@@ -72,11 +72,14 @@ function application(env:Env) {
       return;
     }
     if (text==='🔄 Сменить цех') {
-      await ctx.reply('Выберите цех',{reply_markup:new InlineKeyboard().text('Цех №1','move:1')
-        .text('Цех №2','move:2').row().text('Без цеха','move:0').row().text('Назад','back')});
+      if (current(me.state,now).status!=='present') return void await main(ctx,me);
+      const keyboard = new Keyboard().resized();
+      for (const label of workshops) keyboard.text(label).row();
+      await ctx.reply('Выберите цех',{reply_markup:keyboard.text('Назад')});
       return;
     }
     let action:Action|undefined = actions.get(text);
+    // Keep handling inline choices from previously sent messages.
     const move = /^move:([012])$/.exec(data??'');
     if (move) action={type:'move',workshop:move[1]==='1'?1:move[1]==='2'?2:null};
     const arrival = /^arrival:([\d-]+):([012])$/.exec(data??'');

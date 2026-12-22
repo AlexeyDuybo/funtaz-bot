@@ -4,12 +4,16 @@ import { clock } from '../modules/notifications/delivery';
 import type { Member } from '../modules/employees/directory';
 
 export const arrivals = ['🟢 Пришёл — Цех №1','🟢 Пришёл — Цех №2','🟢 Пришёл без цеха'];
+export const workshops = ['Цех №1','Цех №2','Без цеха'];
 export const actions = new Map<string, Action>([
   [arrivals[0], { type:'arrive', workshop:1 }],
   [arrivals[1], { type:'arrive', workshop:2 }],
   [arrivals[2], { type:'arrive', workshop:null }],
   ['🟠 Опаздываю', { type:'late' }],
   ['🔴 Я ушёл', { type:'leave' }],
+  [workshops[0], { type:'move', workshop:1 }],
+  [workshops[1], { type:'move', workshop:2 }],
+  [workshops[2], { type:'move', workshop:null }],
 ]);
 
 export function main(ctx:Context, me:Member, saved=false) {
@@ -42,7 +46,7 @@ export function settings(me:Member, reminder:boolean) {
   const menu = new InlineKeyboard();
   if (reminder) menu.text(me.reminder?'Выключить':'Включить','toggle:reminder');
   else for (const [k,v] of [['late','Опоздания'],['arrive','Приходы'],['leave','Уходы']] as const)
-    menu.text(`${me[k]?"✅":"⬜"} ${v}`,'toggle:'+k).row();
+    menu.text(`${me[k]?"✅":"⬜"} ${v}`,`toggle:${k}`).row();
   return {text:reminder?`⏰ Ежедневно в 08:30 МСК · ${me.reminder?"включено":"выключено"}`:'🔔 О чём сообщать?',
     keyboard:menu.row().text('⬅️ Назад','more')};
 }

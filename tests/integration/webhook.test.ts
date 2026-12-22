@@ -56,6 +56,30 @@ test('one history event on concurrent delivery; stale arrival cannot undo depart
     .toEqual([{action:'arrive'},{action:'leave'}]);
 });
 
+test('workshop keyboard, back, removal, legacy callback and stale choices', async()=>{
+  const replies: {reply_markup:{keyboard:{text:string}[][]}}[]=[];
+  vi.stubGlobal('fetch',async(url:string,init:RequestInit)=>{
+    if (url.endsWith('/sendMessage')) replies.push(JSON.parse(String(init.body)));
+    return Response.json({ok:true,result:url.endsWith('/getMe')?{...user,id:123,username:'test_bot'}:true});
+  });
+  let id=0;
+  const press=async(text:string)=>{
+    expect((await send({update_id:++id,message:{...message,text}})).status).toBe(200);
+    return replies.at(-1)!.reply_markup.keyboard.flat().map(b=>b.text);
+  };
+  expect(await press('🔄 Сменить цех')).toContain(message.text);
+  await press(message.text);
+  expect(await press('🔄 Сменить цех')).toEqual(['Цех №1','Цех №2','Без цеха','Назад']);
+  expect(await press('Назад')).toContain('🔴 Я ушёл');
+  await send({update_id:++id,callback_query:{id:'old',from:user,message,data:'move:2',chat_instance:'1'}});
+  await press('🔄 Сменить цех');
+  expect(await press('Без цеха')).toContain('🔴 Я ушёл');
+  await press('🔴 Я ушёл');
+  expect(await press('Цех №1')).toContain(message.text);
+  const history=await env.DB.prepare('SELECT workshop FROM attendance_history WHERE action=\'move\' ORDER BY id').all();
+  expect(history.results).toEqual([{workshop:2},{workshop:null}]);
+});
+
 test('emulated refresh answers callback and updates the list', async () => {
   const response = await send({update_id:3,callback_query:{id:'query',from:user,message,data:'refresh',chat_instance:'1'}});
   expect(response.status).toBe(200);

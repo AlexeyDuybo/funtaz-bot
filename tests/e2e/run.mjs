@@ -27,7 +27,7 @@ async function run() {
   const {app, tester, mechanic, stranger} = bots;
   if (process.argv[2] === 'chat') {
     const text = process.argv[3] || '/status';
-    if (!['/start','/status','🟢 Пришёл — Цех №1','🟢 Пришёл — Цех №2','🟢 Пришёл без цеха','🔴 Я ушёл','🟠 Опаздываю'].includes(text))
+    if (!['/start','/status','🔄 Сменить цех','Цех №1','Цех №2','Без цеха','Назад','🟢 Пришёл — Цех №1','🟢 Пришёл — Цех №2','🟢 Пришёл без цеха','🔴 Я ушёл','🟠 Опаздываю'].includes(text))
       throw Error('Unsupported test command');
     const role = process.argv[4] ?? 'tester';
     if (!['tester','mechanic','stranger'].includes(role)) throw Error('Unknown test role');
@@ -124,11 +124,18 @@ async function run() {
   for (const [command,expected] of [
     ['🟠 Опаздываю','✅ Вы опаздываете'],
     ['🟢 Пришёл — Цех №1','✅ Вы на работе · Цех №1'],
+    ['🔄 Сменить цех','Выберите цех'],
+    ['Цех №2','✅ Вы на работе · Цех №2'],
+    ['Цех №2','Вы на работе · Цех №2'],
+    ['/status','🔧 Цех №2 — 1\n• Механик E2E'],
     ['🔴 Я ушёл','✅ Вы ушли'],
+    ['🔄 Сменить цех','Вы ушли'],
     ['🟢 Пришёл без цеха','✅ Вы на работе · Без цеха'],
   ]) {
     await sleep(1100);
-    if (!(await ask(employee,command)).text.includes(expected)) throw Error('Employee transition failed');
+    const {text} = await ask(employee,command);
+    if (!text.includes(expected) || text.startsWith('✅')!==expected.startsWith('✅'))
+      throw Error(`Unexpected employee response: ${command}`);
   }
   const notifications = (await tester.call('getUpdates',{offset}))
     .map(u=>u.message).filter(m=>m?.from.id===app.id && m.chat.type==='private');
@@ -142,11 +149,13 @@ async function run() {
   const audit = query('SELECT id,action FROM audit ORDER BY id DESC LIMIT 2').reverse();
   if (audit.length!==2 || audit[0].action!=='Выдача приглашения' || audit[1].action!=='Активация приглашения')
     throw Error('Unexpected audit');
-  if (count()!==before+6) throw Error('Unexpected role history');
+  const moves = query(`SELECT action,workshop FROM attendance_history WHERE id>${events[1].id} ORDER BY id`);
+  if (moves.map(e=>e.action).join()!=='late,arrive,move,leave,arrive' || moves[2].workshop!==2)
+    throw Error('Unexpected role history');
   console.log('Четыре уведомления, общий список и аудит D1 OK');
   console.log('Ожидание синхронизации D1 → Sheets');
   await checkSheets(config.sheet,events[0].id,audit[0].id);
-  console.log('Google Sheets: статусы, шесть отметок и два события аудита OK');
+  console.log('Google Sheets: статусы, семь отметок и два события аудита OK');
 }
 
 run().catch(error => { console.error(error.message); process.exitCode = 1; });
