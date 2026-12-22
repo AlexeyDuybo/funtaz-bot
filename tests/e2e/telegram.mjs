@@ -6,8 +6,7 @@ function api(token, name = 'manager') {
   return async (method, body = {}) => {
     const request = () => fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
-      // Avoid reusing a stale connection after the Worker deploy; never retry a send.
-      headers: {'Content-Type': 'application/json', Connection: 'close'}, body: JSON.stringify(body),
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
     });
     // Retry transport errors on reads only. A lost sendMessage reply may mean delivery succeeded.
     let response = await request().catch(() => null);

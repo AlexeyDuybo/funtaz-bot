@@ -18,6 +18,9 @@ let stage='проверка ресурсов';
 async function deploy() {
   if (execFileSync('git',['status','--porcelain']).length) throw Error();
   const worker=json(config);
+  stage='сверка расписания с тестовым окружением';
+  if (JSON.stringify(worker.triggers.crons)!==JSON.stringify(json('wrangler.jsonc').triggers.crons)) throw Error();
+  stage='проверка ресурсов';
   const [binding]=worker.d1_databases;
   const test=json('.secrets/test.json');
   const pins=json('.secrets/prod/pins.json');
