@@ -37,7 +37,7 @@ npx wrangler whoami
 1. В [Google Cloud](https://console.cloud.google.com/) выберите или создайте проект для тестов и включите [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com).
 2. Создайте [сервисный аккаунт](https://console.cloud.google.com/iam-admin/serviceaccounts) для тестов без административных ролей проекта. В разделе **Keys → Add key → Create new key → JSON** скачайте ключ.
 3. Переместите JSON из загрузок в `~/.config/funtaz/google-service-account-test.json` вне репозитория. Ограничьте доступ: `chmod 600 ~/.config/funtaz/google-service-account-test.json`. В `GOOGLE_SERVICE_ACCOUNT_FILE` укажите полный путь без тильды (на этой машине уже заполнен).
-4. Создайте [пустую таблицу](https://sheets.new/) «Funtaz TEST». Предоставьте адресу сервисного аккаунта (`client_email`) право редактора только на эту таблицу. Не включайте публичный доступ.
+4. Создайте [пустую таблицу](https://sheets.new/) «Funtaz TEST». Предоставьте адресу сервисного аккаунта (`client_email`) право редактора тестовой таблицы. Не включайте публичный доступ к ней. При общем сервисном аккаунте права распространяются на оба окружения, для тестов разрешён только закреплённый ID тестовой таблицы.
 5. Из URL вида `https://docs.google.com/spreadsheets/d/ID/edit` перенесите только часть `ID` в `GOOGLE_TEST_SPREADSHEET_ID`, не номер листа `gid`.
 
 ## Локальная проверка

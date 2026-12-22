@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "npm run test:integration && npm run test:deploy",
+    "deploy:prod": "node scripts/deploy-prod.mjs",
     "test:integration": "tsc && tsc -p tests/integration && vitest run",
     "test:deploy": "node --env-file=.env tests/e2e/run.mjs deploy",
     "test:e2e": "node --env-file=.env tests/e2e/run.mjs",
