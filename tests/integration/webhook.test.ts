@@ -114,21 +114,23 @@ test('workshop keyboard, back, removal, legacy callback and stale choices', asyn
   const press=async(text:string)=>{
     expect((await send({update_id:++id,message:{...message,text}})).status).toBe(200);
     const rows=replies.at(-1)!.reply_markup.keyboard.map(row=>row.map(b=>b.text));
-    if (!rows.flat().includes('Назад')) expect(rows).toContainEqual(['🟠 10 мин','🟠 15 мин','🟠 30+ мин']);
+    if (!rows.flat().includes('Назад')) expect(rows).toContainEqual(['🟠 Опаздываю','10','15','30+']);
     return rows.flat();
   };
   expect(await press('🔄 Сменить цех')).toContain(message.text);
-  expect(await press(message.text)).toContain('🟠 10 мин');
+  expect(await press(message.text)).toContain('🟠 Опаздываю');
+  expect(await press('🟠 Опаздываю')).toContain('🔴 Я ушёл');
+  expect((await attendance(env.DB).find(42))?.state?.status).toBe('present');
   expect(await press('🔄 Сменить цех')).toEqual(['Цех №1','Цех №2','Без цеха','Назад']);
   expect(await press('Назад')).toContain('🔴 Я ушёл');
   await send({update_id:++id,callback_query:{id:'old',from:user,message,data:'move:2',chat_instance:'1'}});
   await press('🔄 Сменить цех');
   expect(await press('Без цеха')).toContain('🔴 Я ушёл');
-  expect(await press('🔴 Я ушёл')).toContain('🟠 10 мин');
+  expect(await press('🔴 Я ушёл')).toContain('10');
   expect(await press('Цех №1')).toContain(message.text);
-  expect(await press('🟠 10 мин')).toContain('🟠 10 мин');
+  expect(await press('10')).toContain('🟠 Опаздываю');
   await press(message.text);
-  expect(await press('🟠 10 мин')).not.toContain('🔄 Сменить цех');
+  expect(await press('10')).not.toContain('🔄 Сменить цех');
   await press('🟠 10 мин');
   expect(await env.DB.prepare("SELECT count(*) AS n FROM attendance_history WHERE action='late'").first('n')).toBe(2);
   const history=await env.DB.prepare('SELECT workshop FROM attendance_history WHERE action=\'move\' ORDER BY id').all();

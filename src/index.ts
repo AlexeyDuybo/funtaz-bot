@@ -6,7 +6,7 @@ import { directory, type Setting } from './modules/employees/directory';
 import { notify, remind } from './modules/notifications/delivery';
 import { admin } from './telegram/admin';
 import { list } from './telegram/list';
-import { actions, arrivals, main, more, settings, workshops } from './telegram/menu';
+import { actions, arrivals, main, mainKeyboard, more, settings, workshops } from './telegram/menu';
 
 import { sync } from './integrations/google-sheets/sync';
 import { writeSheets, type Credentials } from './integrations/google-sheets/api';
@@ -50,7 +50,12 @@ function application(env:Env) {
     if (!me) return void await ctx.reply(invite
       ? 'Доступ закрыт. Ссылка недействительна или имя занято. Попросите администратора уточнить имя и выдать новую ссылку.'
       : 'Доступ закрыт. Попросите администратора выдать приглашение.');
-    if (invite || text==='/start' || text==='🟠 Опаздываю' || text==='Назад' || data==='back') {
+    if (text==='🟠 Опаздываю') {
+      return void await ctx.reply('Выберите время опоздания',{
+        reply_markup:mainKeyboard(current(me.state,now).status==='present'),
+      });
+    }
+    if (invite || text==='/start' || text==='Назад' || data==='back') {
       if (me.dialog) await employees.dialog(me.id,null);
       return void await main(ctx,me);
     }
