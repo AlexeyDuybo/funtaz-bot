@@ -1,0 +1,48 @@
+import { InlineKeyboard, Keyboard, type Context } from 'grammy';
+import { current, type Action } from '../modules/attendance/status';
+import { clock } from '../modules/notifications/delivery';
+import type { Member } from '../modules/employees/directory';
+
+export const arrivals = ['🟢 Пришёл — Цех №1','🟢 Пришёл — Цех №2','🟢 Пришёл без цеха'];
+export const actions = new Map<string, Action>([
+  [arrivals[0], { type:'arrive', workshop:1 }],
+  [arrivals[1], { type:'arrive', workshop:2 }],
+  [arrivals[2], { type:'arrive', workshop:null }],
+  ['🟠 Опаздываю', { type:'late' }],
+  ['🔴 Я ушёл', { type:'leave' }],
+]);
+
+export function main(ctx:Context, me:Member, saved=false) {
+  const state = current(me.state,Date.now());
+  const menu = new Keyboard().resized().persistent();
+  if (state.status==='present') menu.text('🔴 Я ушёл').row().text('🔄 Сменить цех').row();
+  else {
+    for (const label of arrivals) menu.text(label).row();
+    if (state.status==='unmarked') menu.text('🟠 Опаздываю').row();
+  }
+  menu.text('👥 Кто на месте?').row().text('⚙️ Ещё');
+  let text = 'Не отмечались';
+  if (state.status==='late') text='Вы опаздываете';
+  if (state.status==='left') text=`Вы ушли · ${clock(state.leftAt)}`;
+  if (state.status==='present') {
+    const place=state.workshop?`Цех №${state.workshop}`:'Без цеха';
+    text=`Вы на работе · ${place} · ${clock(state.arrivedAt)}`;
+  }
+  return ctx.reply(`${saved?'✅ ':''}${text}`,{reply_markup:menu});
+}
+
+export function more(me:Member, sheet?:string) {
+  const menu = new InlineKeyboard().text('🔔 Подписки','subscriptions').row().text('⏰ Моё напоминание','reminder').row();
+  if (sheet) menu.url('📊 Открыть таблицу',`https://docs.google.com/spreadsheets/d/${sheet}`).row();
+  if (me.is_admin) menu.text('➕ Добавить сотрудника','invite').row().text('👥 Управление сотрудниками','people').row();
+  return menu.text('❓ Помощь','help').row().text('⬅️ Назад','back');
+}
+
+export function settings(me:Member, reminder:boolean) {
+  const menu = new InlineKeyboard();
+  if (reminder) menu.text(me.reminder?'Выключить':'Включить','toggle:reminder');
+  else for (const [k,v] of [['late','Опоздания'],['arrive','Приходы'],['leave','Уходы']] as const)
+    menu.text(`${me[k]?"✅":"⬜"} ${v}`,'toggle:'+k).row();
+  return {text:reminder?`⏰ Ежедневно в 08:30 МСК · ${me.reminder?"включено":"выключено"}`:'🔔 О чём сообщать?',
+    keyboard:menu.row().text('⬅️ Назад','more')};
+}

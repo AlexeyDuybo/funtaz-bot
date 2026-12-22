@@ -1,0 +1,131 @@
+import type { State } from '../attendance/status';
+
+export type Setting = 'late' | 'arrive' | 'leave' | 'reminder';
+export type Change = 'promote' | 'demote' | 'remove' | 'rename';
+export const labels = {
+  promote:'Назначить администратором', demote:'Снять права администратора',
+  remove:'Удалить сотрудника', rename:'Изменить имя',
+};
+export interface Dialog {
+  kind: Change | 'invite';
+  target?: number;
+  previous?: string;
+  admin?: number;
+  name?: string;
+  confirmation?: string;
+}
+export interface Member extends Record<Setting,number> {
+  id: number;
+  name: string;
+  is_admin: number;
+  dialog: Dialog | null;
+  state: State | null;
+}
+
+function normalize(name: string) {
+  return name.trim().normalize('NFC').toLowerCase();
+}
+
+async function hash(token: string) {
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+export function directory(db: D1Database) {
+  const sql = (text:string,...values:unknown[]) => db.prepare(text).bind(...values);
+  const admin = 'EXISTS (SELECT 1 FROM employees WHERE id=? AND is_admin=1)';
+  // Each mutation is guarded by a unique operation id, not changes() across D1 statements.
+  const allowed = 'EXISTS (SELECT 1 FROM audit WHERE op=?)';
+  const fresh = 'EXISTS (SELECT 1 FROM processed_updates WHERE id=? AND attempt=?)';
+  const claim = (id:number,op:string) => sql('INSERT OR IGNORE INTO processed_updates VALUES (?,?)',id,op);
+
+  async function get(telegramId:number):Promise<Member|null> {
+    const row = await sql('SELECT * FROM employees WHERE telegram_id=?',telegramId)
+      .first<Omit<Member,'state'|'dialog'> & {state:string|null;dialog:string|null}>();
+    return row && {...row,state:JSON.parse(row.state ?? 'null'),dialog:JSON.parse(row.dialog ?? 'null')};
+  }
+
+  return {
+    get,
+    async list(actor:number) {
+      return (await sql(`SELECT id,name,is_admin,state FROM employees WHERE ${admin} ORDER BY name_key`,actor)
+        .all<{id:number;name:string;is_admin:number;state:string|null}>()).results;
+    },
+    async dialog(actor:number, value:Dialog|null) {
+      await sql('UPDATE employees SET dialog=? WHERE id=? AND is_admin=1',
+        value ? JSON.stringify(value) : null,actor).run();
+    },
+    async invite(actor:number, input:string, update:number) {
+      const name = input.trim();
+      if (!name) return null;
+      const key = normalize(name);
+      const token = crypto.randomUUID().replaceAll('-','');
+      const op = crypto.randomUUID();
+      const [,audit] = await db.batch([
+        claim(update,op),
+        sql(`INSERT INTO audit(op,at,actor,action,target,details)
+          SELECT ?,?,name,'Выдача приглашения',?,''
+          FROM employees WHERE id=? AND is_admin=1 AND ${fresh}
+          AND NOT EXISTS (SELECT 1 FROM employees WHERE name_key=?) RETURNING id`,
+          op,Date.now(),name,actor,update,op,key),
+        sql(`INSERT INTO invitations SELECT ?,?,?,? WHERE ${allowed}`,await hash(token),name,key,actor,op),
+        sql(`UPDATE employees SET dialog=NULL WHERE id=? AND ${allowed}`,actor,op),
+      ]);
+      return audit.results.length ? token : null;
+    },
+    async join(telegramId:number, token:string, update:number) {
+      const digest = await hash(token);
+      const op = crypto.randomUUID();
+      const [,audit] = await db.batch([
+        claim(update,op),
+        sql(`INSERT INTO audit(op,at,actor,action,target,details)
+          SELECT ?,?,name,'Активация приглашения',name,'' FROM invitations i
+          WHERE hash=? AND ${fresh} AND NOT EXISTS
+          (SELECT 1 FROM employees e WHERE e.telegram_id=? OR e.name_key=i.name_key) RETURNING id`,
+          op,Date.now(),digest,update,op,telegramId),
+        sql(`INSERT INTO employees(telegram_id,name,name_key)
+          SELECT ?,name,name_key FROM invitations WHERE hash=? AND ${allowed}`,telegramId,digest,op),
+        sql(`DELETE FROM invitations WHERE hash=? AND ${allowed}`,digest,op),
+      ]);
+      return audit.results.length === 1;
+    },
+    async confirm(actor:number, confirmation:string, update:number) {
+      const row = await sql('SELECT dialog FROM employees WHERE id=? AND is_admin=1',actor).first<{dialog:string}>();
+      if (!row?.dialog) return false;
+      const d:Dialog = JSON.parse(row.dialog);
+      if (!confirmation || d.confirmation !== confirmation || !d.target || d.kind==='invite') return false;
+      if (actor===d.target && d.kind!=='rename') return false;
+      const name = d.name?.trim();
+      if (d.kind==='rename' && !name) return false;
+      if (d.kind==='promote' && d.admin || d.kind==='demote' && !d.admin) return false;
+      const key = normalize(name ?? '');
+      const op = crypto.randomUUID();
+      let details = d.admin ? 'Администратор → Сотрудник' : 'Сотрудник → Администратор';
+      if (d.kind==='rename') details=`${d.previous} → ${name}`;
+      if (d.kind==='remove') details='';
+      const condition = ` WHERE id=? AND ${allowed}`;
+      const change = d.kind==='remove' ? sql(`DELETE FROM employees${condition}`,d.target,op) :
+        d.kind==='rename' ? sql(`UPDATE employees SET name=?,name_key=?${condition}`,name,key,d.target,op) :
+        sql(`UPDATE employees SET is_admin=?,dialog=NULL${condition}`,Number(d.kind==='promote'),d.target,op);
+      const [,audit] = await db.batch([
+        claim(update,op),
+        sql(`INSERT INTO audit(op,at,actor,action,target,details)
+          SELECT ?,?,a.name,?,t.name,? FROM employees a,employees t
+          WHERE a.id=? AND a.is_admin=1 AND a.dialog=? AND t.id=? AND t.name=? AND t.is_admin=?
+          AND ${fresh} AND NOT EXISTS(SELECT 1 FROM employees WHERE name_key=? AND id<>t.id) RETURNING id`,
+          op,Date.now(),labels[d.kind],details,actor,row.dialog,d.target,d.previous,d.admin,update,op,key),
+        change,
+        sql('UPDATE employees SET dialog=NULL WHERE id=? AND dialog=?',actor,row.dialog),
+      ]);
+      return audit.results.length===1;
+    },
+    async toggle(actor:number, setting:Setting, update:number) {
+      if (!['late','arrive','leave','reminder'].includes(setting)) return;
+      const op = crypto.randomUUID();
+      await db.batch([claim(update,op),sql(`UPDATE employees SET ${setting}=1-${setting} WHERE id=? AND ${fresh}`,
+        actor,update,op)]);
+    },
+  };
+}
+
+export type Directory = ReturnType<typeof directory>;

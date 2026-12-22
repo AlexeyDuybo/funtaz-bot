@@ -41,7 +41,8 @@ async function run() {
   if (process.argv[2] === 'deploy') {
     console.log('D1: миграции');
     wrangler('d1','migrations','apply',db,'--remote');
-    query(`INSERT OR IGNORE INTO employees(telegram_id,name) VALUES (${tester.id},'Тестовый механик')`);
+    query(`INSERT INTO employees(telegram_id,name,name_key,is_admin) VALUES (${tester.id},'Тестовый механик','тестовый механик',1)
+      ON CONFLICT(telegram_id) DO UPDATE SET name_key='тестовый механик',is_admin=1 WHERE name='Тестовый механик'`);
     const path = '.secrets/deploy.json';
     await writeFile(path, JSON.stringify({
       BOT_TOKEN:app.token, TESTER_ID:String(tester.id), WEBHOOK_SECRET:config.secret,
@@ -73,10 +74,15 @@ async function run() {
     ['/status','На месте: 1 из 1'],
     ['🔴 Я ушёл','✅ Вы ушли'],
     ['/status','На месте: 0 из 1'],
+    ['/subscriptions','О чём сообщать?'],
+    ['/reminder','08:30 МСК'],
+    ['⚙️ Ещё','⚙️ Ещё'],
   ]) {
     await sleep(1100);
     const reply = await ask(bots,text);
     if (!reply.text.includes(expected)) throw Error(`Unexpected response: ${text}`);
+    if (text === '⚙️ Ещё' && !reply.reply_markup?.inline_keyboard.flat().some(b=>b.callback_data==='invite'))
+      throw Error('Admin menu missing');
     if (text === '/status' && reply.reply_markup?.inline_keyboard[0][0].callback_data !== 'refresh')
       throw Error('No refresh button');
   }

@@ -1,0 +1,29 @@
+import { workDay, type Action } from '../attendance/status';
+
+type Deliver = (id:number,text:string,day?:string)=>Promise<unknown>;
+
+export function clock(now:number) {
+  return new Date(now).toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'});
+}
+
+export async function notify(db:D1Database, actor:number, name:string, action:Action, now:number, send:Deliver) {
+  if (action.type==='move') return;
+  let text = `🟠 ${name} опаздывает`;
+  if (action.type==='leave') text = `🔴 ${name} ушёл · ${clock(now)}`;
+  if (action.type==='arrive') {
+    const place = action.workshop ? `Цех №${action.workshop}` : 'Без цеха';
+    text = `🟢 ${name} на месте · ${place} · ${clock(now)}`;
+  }
+  const {results} = await db.prepare(`SELECT telegram_id FROM employees WHERE id<>?
+    AND CASE ? WHEN 'late' THEN late WHEN 'arrive' THEN arrive WHEN 'leave' THEN leave END=1`)
+    .bind(actor,action.type).all<{telegram_id:number}>();
+  await Promise.allSettled(results.map(e=>send(e.telegram_id,text)));
+}
+
+export async function remind(db:D1Database, now:number, send:Deliver) {
+  if (clock(now)!=='08:30') return;
+  const day = workDay(now);
+  const {results} = await db.prepare(`UPDATE employees SET reminded_on=?
+    WHERE reminder=1 AND reminded_on IS NOT ? RETURNING telegram_id`).bind(day,day).all<{telegram_id:number}>();
+  await Promise.allSettled(results.map(e=>send(e.telegram_id,'Доброе утро! Не забудьте отметиться.',day)));
+}
