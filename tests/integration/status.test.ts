@@ -30,8 +30,9 @@ test('reject repeats and stale keys; only an explicit move can change workshop',
     expect(transition(state, { type: 'leave' }, start)).toBeNull();
     expect(transition(state, { type: 'move', workshop: 1 }, start)).toBeNull();
   }
-  for (const state of [late, present, left]) {
-    expect(transition(state, { type: 'late' }, start)).toBeNull();
+  expect(transition(late, { type: 'late' }, start)).toBeNull();
+  for (const state of [present, left]) {
+    expect(transition(state, { type: 'late' }, start)).toEqual({next:late,notification:'late'});
   }
   expect(transition(present, arrive, start + 1)).toBeNull();
   expect(transition(present, { type: 'arrive', workshop: 2 }, start + 1)).toBeNull();

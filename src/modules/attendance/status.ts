@@ -26,7 +26,7 @@ export function transition(saved: State | null, action: Action, now: number) {
   let next: State;
   switch (action.type) {
     case 'late':
-      if (state.status !== 'unmarked') return null;
+      if (state.status === 'late') return null;
       next = { day, status: 'late' };
       break;
     case 'arrive':

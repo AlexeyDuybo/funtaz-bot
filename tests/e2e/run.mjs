@@ -171,8 +171,12 @@ async function run() {
     ['Цех №2','✅ Вы на работе · Цех №2'],
     ['Цех №2','Вы на работе · Цех №2'],
     ['/status','🔧 Цех №2 — '],
+    ['🟠 Опаздываю','✅ Вы опаздываете'],
+    ['🟠 Опаздываю','Вы опаздываете'],
+    ['🟢 Пришёл — Цех №2','✅ Вы на работе · Цех №2'],
     ['🔴 Я ушёл','✅ Вы ушли'],
     ['🔄 Сменить цех','Вы ушли'],
+    ['🟠 Опаздываю','✅ Вы опаздываете'],
     ['🟢 Пришёл без цеха','✅ Вы на работе · Без цеха'],
   ]) {
     await sleep(1100);
@@ -186,8 +190,9 @@ async function run() {
   const notifications = (await tester.call('getUpdates',{offset}))
     .map(u=>u.message).filter(m=>m?.from.id===app.id && m.chat.type==='private' && m.text?.includes('Механик E2E'));
   const expected = ['🟠 Механик E2E опаздывает','🟢 Механик E2E на месте · Цех №1',
-    '🔴 Механик E2E ушёл','🟢 Механик E2E на месте · Без цеха'];
-  if (notifications.length!==4 || expected.some((s,i)=>!notifications[i].text?.startsWith(s)))
+    '🟠 Механик E2E опаздывает','🟢 Механик E2E на месте · Цех №2',
+    '🔴 Механик E2E ушёл','🟠 Механик E2E опаздывает','🟢 Механик E2E на месте · Без цеха'];
+  if (notifications.length!==expected.length || expected.some((s,i)=>!notifications[i].text?.startsWith(s)))
     throw Error(`Unexpected subscriber notifications: ${notifications.length}`);
   const status = await ask(bots,'/status');
   checkList(status.text,'🟢 Без цеха — ','Механик E2E');
@@ -195,12 +200,12 @@ async function run() {
   if (audit.length!==2 || audit[0].action!=='Выдача приглашения' || audit[1].action!=='Активация приглашения')
     throw Error('Unexpected audit');
   const moves = query(`SELECT id,action,workshop FROM attendance_history WHERE id>${events[1].id} AND ${historyFor(mechanic.id)} ORDER BY id`);
-  if (moves.map(e=>e.action).join()!=='late,arrive,move,leave,arrive' || moves[2].workshop!==2)
+  if (moves.map(e=>e.action).join()!=='late,arrive,move,late,arrive,leave,late,arrive' || moves[2].workshop!==2)
     throw Error('Unexpected role history');
-  console.log('Четыре уведомления, общий список и аудит D1 OK');
+  console.log('Семь уведомлений, общий список и аудит D1 OK');
   console.log('Ожидание синхронизации D1 → Sheets');
   await checkSheets(config.sheet,[...events,...moves],audit);
-  console.log('Google Sheets: статусы, семь отметок и два события аудита OK');
+  console.log('Google Sheets: статусы, десять отметок и два события аудита OK');
 }
 
 run().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -24,7 +24,7 @@ export async function checkSheets(id,events,records) {
       const audit=rows.slice(events.length).flat();
       if (people.some(r=>r[0]==='Механик E2E' && r[1]==='На месте') &&
         people.some(r=>r[0]==='Тестовый механик' && r[1]==='Ушёл') &&
-        history.map(r=>r[3]).join() === 'Приход,Уход,Опоздание,Приход,Смена цеха,Уход,Приход' &&
+        history.map(r=>r[3]).join() === 'Приход,Уход,Опоздание,Приход,Смена цеха,Опоздание,Приход,Уход,Опоздание,Приход' &&
         history[0][4]==='Цех №1' && history[3][4]==='Цех №1' && history[4][4]==='Цех №2' &&
         audit[0]?.[3]==='Выдача приглашения' && audit[1]?.[3]==='Активация приглашения' &&
         audit.every(r=>r[4]==='Механик E2E')) return;

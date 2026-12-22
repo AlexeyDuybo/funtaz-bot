@@ -20,10 +20,8 @@ export function main(ctx:Context, me:Member, saved=false) {
   const state = current(me.state,Date.now());
   const menu = new Keyboard().resized().persistent();
   if (state.status==='present') menu.text('🔴 Я ушёл').row().text('🔄 Сменить цех').row();
-  else {
-    for (const label of arrivals) menu.text(label).row();
-    if (state.status==='unmarked') menu.text('🟠 Опаздываю').row();
-  }
+  else for (const label of arrivals) menu.text(label).row();
+  menu.text('🟠 Опаздываю').row();
   menu.text('👥 Кто на месте?').row().text('⚙️ Ещё');
   let text = 'Не отмечались';
   if (state.status==='late') text='Вы опаздываете';
