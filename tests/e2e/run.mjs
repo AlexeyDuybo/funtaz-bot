@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile, writeFile, rm } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { checkSheets, credentials } from './sheets.mjs';
-import { config, connect, ask } from './telegram.mjs';
+import { config, connect, ask, cursor } from './telegram.mjs';
 
 const db = 'funtaz-test';
 const uuid = '2dabc887-3729-480f-88c9-9b4fcd1123cd';
@@ -24,12 +24,14 @@ function query(sql) {
 
 async function run() {
   const bots = await connect();
-  const {app, tester} = bots;
+  const {app, tester, mechanic, stranger} = bots;
   if (process.argv[2] === 'chat') {
     const text = process.argv[3] || '/status';
     if (!['/start','/status','🟢 Пришёл — Цех №1','🟢 Пришёл — Цех №2','🟢 Пришёл без цеха','🔴 Я ушёл','🟠 Опаздываю'].includes(text))
       throw Error('Unsupported test command');
-    console.log((await ask(bots, text)).text);
+    const role = process.argv[4] ?? 'tester';
+    if (!['tester','mechanic','stranger'].includes(role)) throw Error('Unknown test role');
+    console.log((await ask({app,tester:bots[role]}, text)).text);
     return;
   }
   if (!config.sheet || config.sheet !== process.env.GOOGLE_TEST_SPREADSHEET_ID) throw Error('Unexpected spreadsheet');
@@ -46,7 +48,7 @@ async function run() {
     const path = '.secrets/deploy.json';
     await writeFile(path, JSON.stringify({
       ...await credentials(config.sheet),
-      BOT_TOKEN:app.token, TESTER_ID:String(tester.id), WEBHOOK_SECRET:config.secret,
+      BOT_TOKEN:app.token, TESTER_ID:[tester.id,mechanic.id,stranger.id].join(','), WEBHOOK_SECRET:config.secret,
     }), {flag:'wx',mode:0o600});
     let output;
     try {
@@ -63,6 +65,10 @@ async function run() {
     console.log('Webhook OK');
     await sleep(4000);
   }
+  // Reset only the synthetic member. The unregistered actor must never join.
+  if (query(`SELECT 1 FROM employees WHERE telegram_id=${stranger.id}`).length)
+    throw Error('Stranger unexpectedly registered');
+  query(`DELETE FROM employees WHERE telegram_id=${mechanic.id} AND name='Механик E2E'`);
   const count = () => query('SELECT COUNT(*) AS n FROM attendance_history')[0].n;
   const start = await ask(bots,'/start');
   if (start.text.startsWith('Вы на работе')) {
@@ -91,9 +97,56 @@ async function run() {
   const events = query('SELECT id,action FROM attendance_history ORDER BY id DESC LIMIT 2').reverse();
   if (events.map(e=>e.action).join() !== 'arrive,leave') throw Error('Wrong D1 actions');
   console.log('Telegram → Worker → D1 → Telegram OK');
+  const guest = {app,tester:stranger};
+  const employee = {app,tester:mechanic};
+  const denied = async text => {
+    const reply = await ask(guest,text);
+    if (!reply.text.startsWith('Доступ закрыт.') || reply.reply_markup) throw Error('Stranger has access');
+  };
+  await denied('/status');
+  // Simulate only the inline selections: open the invite dialog and subscribe the admin.
+  query(`UPDATE employees SET dialog='{"kind":"invite"}', late=1, arrive=1, leave=1
+    WHERE telegram_id=${tester.id} AND is_admin=1`);
+  const invitation = await ask(bots,'Механик E2E');
+  const token = invitation.text.match(/https:\/\/t\.me\/funtaz_test_bot\?start=([a-f0-9]{32})$/)?.[1];
+  if (!token) throw Error('Invite was not issued');
+  const startCommand = `/start ${token}`;
+  if (!(await ask(employee,startCommand)).text.includes('Не отмечались')) throw Error('Join failed');
+  await denied(startCommand);
+  await sleep(1100);
+  const menu = await ask(employee,'⚙️ Ещё');
+  const buttons = menu.reply_markup?.inline_keyboard.flat();
+  if (!buttons?.some(b=>b.callback_data==='subscriptions') ||
+    buttons.some(b=>['invite','people'].includes(b.callback_data))) throw Error('Incorrect employee menu');
+  console.log('Посторонний, одноразовая регистрация и меню ролей OK');
+
+  const offset = await cursor(tester);
+  for (const [command,expected] of [
+    ['🟠 Опаздываю','✅ Вы опаздываете'],
+    ['🟢 Пришёл — Цех №1','✅ Вы на работе · Цех №1'],
+    ['🔴 Я ушёл','✅ Вы ушли'],
+    ['🟢 Пришёл без цеха','✅ Вы на работе · Без цеха'],
+  ]) {
+    await sleep(1100);
+    if (!(await ask(employee,command)).text.includes(expected)) throw Error('Employee transition failed');
+  }
+  const notifications = (await tester.call('getUpdates',{offset}))
+    .map(u=>u.message).filter(m=>m?.from.id===app.id && m.chat.type==='private');
+  const expected = ['🟠 Механик E2E опаздывает','🟢 Механик E2E на месте · Цех №1',
+    '🔴 Механик E2E ушёл','🟢 Механик E2E на месте · Без цеха'];
+  if (notifications.length!==4 || expected.some((s,i)=>!notifications[i].text?.startsWith(s)))
+    throw Error(`Unexpected subscriber notifications: ${notifications.length}`);
+  const status = await ask(bots,'/status');
+  if (!status.text.includes('На месте: 1 из 2') || !status.text.includes('• Механик E2E'))
+    throw Error('Admin cannot see mechanic status');
+  const audit = query('SELECT id,action FROM audit ORDER BY id DESC LIMIT 2').reverse();
+  if (audit.length!==2 || audit[0].action!=='Выдача приглашения' || audit[1].action!=='Активация приглашения')
+    throw Error('Unexpected audit');
+  if (count()!==before+6) throw Error('Unexpected role history');
+  console.log('Четыре уведомления, общий список и аудит D1 OK');
   console.log('Ожидание синхронизации D1 → Sheets');
-  await checkSheets(config.sheet,events);
-  console.log('Google Sheets: статус, история и заголовки аудита OK');
+  await checkSheets(config.sheet,events[0].id,audit[0].id);
+  console.log('Google Sheets: статусы, шесть отметок и два события аудита OK');
 }
 
 run().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 export const config = JSON.parse(await readFile('.secrets/test.json', 'utf8'));
 
-function api(token) {
+function api(token, name = 'manager') {
   return async (method, body = {}) => {
     const request = () => fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
@@ -13,31 +13,42 @@ function api(token) {
     if (!response && method.startsWith('get')) response = await request().catch(() => null);
     if (!response) throw Error(`Telegram unavailable: ${method}`);
     const data = await response.json();
-    if (!data.ok) throw Error(`${method}: HTTP ${response.status}`);
+    if (!data.ok) {
+      const reason = data.description?.includes('USER_BOT_TO_BOT_DISABLED') ? ' USER_BOT_TO_BOT_DISABLED' : '';
+      throw Error(`${name} ${method}: HTTP ${response.status}${reason}`);
+    }
     return data.result;
   };
 }
 
 export async function connect() {
   const manager = api(process.env.TELEGRAM_MANAGER_BOT_TOKEN);
-  const names = ['funtaz_test_bot', 'funtaz_tester_bot'];
+  const names = ['funtaz_test_bot', 'funtaz_tester_bot', 'funtaz_mechanic_bot', 'funtaz_stranger_bot'];
+  if (config.ids.length !== names.length || !config.ids.every(Number.isSafeInteger))
+    throw Error('Expected four pinned test bot IDs');
   const bots = [];
   for (const [i, name] of names.entries()) {
     const id = config.ids[i];
     const token = await manager('getManagedBotToken', {user_id:id});
-    const call = api(token);
+    const call = api(token, name);
     const me = await call('getMe');
     if (me.username !== name || me.id !== id) throw Error('Unexpected bot');
     bots.push({ id, token, call });
   }
-  const [app, tester] = bots;
-  if ((await tester.call('getWebhookInfo')).url) throw Error('Tester has a webhook');
-  return {app, tester};
+  const [app, tester, mechanic, stranger] = bots;
+  for (const actor of [tester, mechanic, stranger]) {
+    if ((await actor.call('getWebhookInfo')).url) throw Error('Test actor has a webhook');
+  }
+  return {app, tester, mechanic, stranger};
+}
+
+export async function cursor(actor) {
+  const previous = await actor.call('getUpdates', {offset:-1});
+  return (previous.at(-1)?.update_id ?? -1) + 1;
 }
 
 export async function ask({app, tester}, text) {
-  const previous = await tester.call('getUpdates', {offset:-1});
-  let offset = (previous.at(-1)?.update_id ?? -1) + 1;
+  let offset = await cursor(tester);
   await tester.call('sendMessage', {chat_id:'@funtaz_test_bot', text});
   const end = Date.now() + 25000;
   while (Date.now() < end) {

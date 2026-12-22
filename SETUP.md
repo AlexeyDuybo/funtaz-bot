@@ -26,9 +26,9 @@ npx wrangler whoami
 
 ## 2. Telegram
 
-В BotFather включите Bot Management Mode у управляющего бота. Сохраните его токен в `TELEGRAM_MANAGER_BOT_TOKEN`. Для обоих дочерних ботов `funtaz_test_bot` и `funtaz_tester_bot` включите Bot-to-Bot Communication. Тестировщик использует getUpdates: не назначайте ему webhook и не запускайте два клиента параллельно.
+В BotFather включите Bot Management Mode у управляющего бота. Сохраните его токен в `TELEGRAM_MANAGER_BOT_TOKEN`. Для всех четырёх дочерних ботов включите Bot-to-Bot Communication. Порядок в `ids`: `funtaz_test_bot`, `funtaz_tester_bot`, `funtaz_mechanic_bot`, `funtaz_stranger_bot`. Только приложение принимает webhook, три остальных бота используют getUpdates.
 
-На этой машине уже есть приватный `.secrets/test.json`. Для другой машины перенесите его защищённым способом (каталог 700, файл 600). Поля: `ids` — числовые ID приложения и тестировщика по порядку из managed_bot, `secret` — случайный 32-байтный секрет webhook в hex, `sheet` — ID разрешённой тестовой таблицы. Не добавляйте файл в Git.
+На этой машине уже есть приватный `.secrets/test.json`. Для другой машины перенесите его защищённым способом (каталог 700, файл 600). Поля: `ids` — числовые ID из managed_bot в указанном выше порядке, `secret` — случайный 32-байтный секрет webhook в hex, `sheet` — ID разрешённой тестовой таблицы. Не добавляйте файл в Git.
 
 ## 3. Google Sheets
 
@@ -43,4 +43,4 @@ npx wrangler whoami
 - `npm run test:integration` — проверка типов, Workers Runtime, локальная D1.
 - `npm test` — локальные проверки, миграции, деплой в funtaz-test, регистрация webhook и E2E. Меняет тестовые данные.
 - `npm run test:e2e` — повтор E2E на уже развёрнутом Worker. Проверка читает листы после автоматической синхронизации. При деплое ключ сервисного аккаунта и адрес передаются как секреты тестового Worker. Используйте отдельную таблицу: Worker управляет листами «Сейчас», «История», «Аудит».
-- `npm run chat -- /status` или `npm run chat -- '🟢 Пришёл — Цех №1'` — запрос от вымышленного механика через Telegram. Не запускайте одновременно с тестами.
+- `npm run chat -- /status` или `npm run chat -- '🟢 Пришёл — Цех №1'` — запрос от тестового администратора. Для других ролей: `npm run chat -- /status mechanic` или `npm run chat -- /status stranger`. Не запускайте одновременно с тестами.
