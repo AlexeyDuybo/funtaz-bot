@@ -22,6 +22,32 @@ function query(sql) {
   return JSON.parse(output)[0].results;
 }
 
+async function checkDialogs(bots,employee) {
+  const panel=await ask(employee,'/reminder');
+  if (!panel.text.includes('08:30 МСК · выключено') ||
+    !panel.reply_markup?.inline_keyboard.flat().some(b=>b.callback_data==='toggle:reminder'))
+    throw Error('New employee reminder is not disabled');
+
+  // Prepare the state normally entered via the inline rename button.
+  const admin=bots.tester.id;
+  const member=bots.mechanic.id;
+  query(`UPDATE employees SET dialog=(SELECT json_object('kind','rename','target',id,
+    'previous',name,'admin',is_admin) FROM employees WHERE telegram_id=${member})
+    WHERE telegram_id=${admin} AND is_admin=1`);
+  const prompt=await ask(bots,'Мастер E2E');
+  const buttons=prompt.reply_markup?.inline_keyboard.flat() ?? [];
+  if (!prompt.text.includes('Механик E2E → Мастер E2E') ||
+    !buttons.some(b=>b.callback_data?.startsWith('yes:')) || !buttons.some(b=>b.callback_data==='cancel'))
+    throw Error('Missing rename confirmation');
+  await sleep(1100);
+  await ask(bots,'/start');
+  const [result]=query(`SELECT dialog IS NULL AS cleared,
+    EXISTS(SELECT 1 FROM employees WHERE telegram_id=${member} AND name='Механик E2E') AS unchanged
+    FROM employees WHERE telegram_id=${admin}`);
+  if (!result?.cleared || !result.unchanged) throw Error('Rename was not cancelled');
+  console.log('Меню напоминания, подтверждение имени и отмена через /start OK');
+}
+
 async function run() {
   const bots = await connect();
   const {app, tester, mechanic, stranger} = bots;
@@ -120,6 +146,8 @@ async function run() {
     buttons.some(b=>['invite','people'].includes(b.callback_data))) throw Error('Incorrect employee menu');
   console.log('Посторонний, одноразовая регистрация и меню ролей OK');
 
+  await sleep(1100);
+  await checkDialogs(bots,employee);
   const offset = await cursor(tester);
   for (const [command,expected] of [
     ['🟠 Опаздываю','✅ Вы опаздываете'],

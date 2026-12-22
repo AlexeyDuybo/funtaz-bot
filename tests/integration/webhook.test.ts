@@ -6,6 +6,7 @@ import { sync } from '../../src/integrations/google-sheets/sync';
 import { writeSheets, type Block } from '../../src/integrations/google-sheets/api';
 import worker from '../../src';
 import { attendance } from '../../src/db/attendance';
+import { workDay } from '../../src/modules/attendance/status';
 import { mark } from '../../src/modules/attendance/mark';
 
 const bindings = { DB: env.DB, TESTER_ID:'42', BOT_TOKEN:'123:fake', WEBHOOK_SECRET:'local' };
@@ -142,6 +143,96 @@ test('confirmation binds target and permissions; history survives removal; rejoi
   expect(await env.DB.prepare('SELECT target FROM audit ORDER BY id DESC').first('target')).toBe('Мастер');
   await people.join(43,(await people.invite(admin.id,'Мастер',update++))!,update++);
   expect(await people.get(43)).toMatchObject({is_admin:0,late:0,state:null});
+});
+
+function telegramDialog() {
+  type Reply = {text:string;reply_markup?:{inline_keyboard?:{callback_data:string}[][]}};
+  const replies:Reply[]=[];
+  vi.stubGlobal('fetch',async(url:string,init:RequestInit)=>{
+    if (url.endsWith('/sendMessage') || url.endsWith('/editMessageText'))
+      replies.push(JSON.parse(String(init.body)));
+    return Response.json({ok:true,result:url.endsWith('/getMe')?{...user,id:123,username:'test_bot'}:true});
+  });
+  let update_id=0;
+  async function interact(input:string,button=true) {
+    replies.length=0;
+    update_id++;
+    const response=await send(button
+      ? {update_id,callback_query:{id:String(update_id),from:user,message,data:input,chat_instance:'1'}}
+      : {update_id,message:{...message,text:input}});
+    expect(response.status).toBe(200);
+    return replies.at(-1);
+  }
+  async function confirmation(input:string,button=true) {
+    const reply=await interact(input,button);
+    const buttons=reply?.reply_markup?.inline_keyboard?.flat().map(b=>b.callback_data);
+    expect(buttons).toContain('cancel');
+    const yes=buttons?.find(b=>b.startsWith('yes:'));
+    if (!yes) throw Error('Missing confirmation');
+    return yes;
+  }
+  return {interact,confirmation};
+}
+
+test('admin callbacks bind confirmation to the current card and recheck privileges',async()=>{
+  await env.DB.exec("INSERT INTO employees(telegram_id,name,name_key) VALUES (43,'Механик','механик')");
+  const people=directory(env.DB);
+  const target=(await people.get(43))!.id;
+  const {interact,confirmation}=telegramDialog();
+  expect((await interact('people'))?.reply_markup?.inline_keyboard?.flat()).toContainEqual(
+    expect.objectContaining({callback_data:`card:${target}`}));
+  expect((await interact(`card:${target}`))?.text).toBe('Механик\nСотрудник\nНе отмечался');
+  const stale=await confirmation(`remove:${target}`);
+  await interact('cancel');
+  await interact(`rename:${target}`);
+  const rename=await confirmation('Мастер',false);
+  await interact(stale);
+  expect((await people.get(43))?.name).toBe('Механик');
+  await interact(rename);
+  await interact(rename);
+  expect((await people.get(43))?.name).toBe('Мастер');
+  await interact(await confirmation(`promote:${target}`));
+  expect((await people.get(43))?.is_admin).toBe(1);
+  const remove=await confirmation(`remove:${target}`);
+  await env.DB.exec('UPDATE employees SET is_admin=0 WHERE telegram_id=42');
+  expect(await interact(remove)).toBeUndefined();
+  expect(await interact('people')).toBeUndefined();
+  expect(await people.get(43)).not.toBeNull();
+  const audit=await env.DB.prepare('SELECT details FROM audit ORDER BY id').all();
+  expect(audit.results).toEqual([{details:'Механик → Мастер'},{details:'Сотрудник → Администратор'}]);
+});
+
+test('reminder switches persist and a current reminder cannot move an employee already present',async()=>{
+  const {interact}=telegramDialog();
+  const panel=()=>interact('/reminder',false);
+  expect((await panel())?.text).toContain('08:30 МСК · выключено');
+  await interact('toggle:reminder');
+  expect((await panel())?.text).toContain('08:30 МСК · включено');
+  await interact('toggle:reminder');
+  expect((await panel())?.text).toContain('08:30 МСК · выключено');
+  const day=workDay(Date.now());
+  await interact(`arrival:${day}:0`);
+  await interact(`arrival:${day}:1`);
+  expect((await directory(env.DB).get(42))?.state).toMatchObject({status:'present',workshop:1});
+  expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM attendance_history').first('n')).toBe(1);
+});
+
+test('weekend reminders cover all statuses once each day, excluding opted-out employees',async()=>{
+  const saturday=Date.parse('2026-12-26T05:30:00Z');
+  await env.DB.exec("INSERT INTO employees(telegram_id,name,name_key,reminder) VALUES (43,'A','a',1),(44,'B','b',1),(45,'C','c',1),(46,'D','d',1)");
+  const store=attendance(env.DB);
+  await mark(store,44,{type:'late'},saturday-60000,1);
+  await mark(store,45,{type:'arrive',workshop:2},saturday-60000,2);
+  await mark(store,46,{type:'arrive',workshop:null},saturday-60000,3);
+  await mark(store,46,{type:'leave'},saturday-1000,4);
+  for (const now of [saturday,saturday+86400000]) {
+    const sent:number[]=[];
+    const deliver=async(id:number)=>{sent.push(id);};
+    await remind(env.DB,now-60000,deliver);
+    expect(sent).toHaveLength(0);
+    await Promise.all([remind(env.DB,now,deliver),remind(env.DB,now,deliver)]);
+    expect(sent.sort()).toEqual([43,44,45,46]);
+  }
 });
 
 test('notifications exclude sender and moves, isolate failures, deduplicate settings and reminders',async()=>{
