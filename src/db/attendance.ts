@@ -10,7 +10,7 @@ export function attendance(db: D1Database): AttendanceStore {
     async save(employee, state, action, now, updateId) {
       // Even a rejected action must not become valid on redelivery.
       const attempt = crypto.randomUUID();
-      const claim = db.prepare('INSERT OR IGNORE INTO processed_updates VALUES (?,?)').bind(updateId, attempt);
+      const claim = db.prepare('INSERT OR IGNORE INTO processed_updates VALUES (?,?,unixepoch())').bind(updateId, attempt);
       if (!state) {
         await claim.run();
         return false;

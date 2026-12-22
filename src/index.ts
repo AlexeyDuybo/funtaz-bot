@@ -115,12 +115,20 @@ function application(env:Env) {
 
 export default {
   async scheduled(event:ScheduledController, env:Env) {
+    if (!configured(env)) throw new Error('Invalid Worker configuration');
+    const {cron,scheduledTime} = event;
+    if (cron==='30 5 * * *') {
+      await Promise.all([
+        remind(env.DB,scheduledTime,delivery(new Bot(env.BOT_TOKEN))),
+        env.DB.prepare('DELETE FROM processed_updates WHERE processed_at < ?')
+          .bind(Math.floor(scheduledTime/1000)-7*86400).run(),
+      ]);
+      return;
+    }
+    if (cron!=='*/5 * * * *') return;
     const {SHEET_ID, GOOGLE_EMAIL, GOOGLE_KEY} = env;
-    if (!configured(env) || !SHEET_ID || !GOOGLE_EMAIL || !GOOGLE_KEY) throw new Error('Invalid Worker configuration');
-    await Promise.all([
-      remind(env.DB,event.scheduledTime,delivery(new Bot(env.BOT_TOKEN))),
-      sync(env.DB,event.scheduledTime,blocks=>writeSheets({SHEET_ID,GOOGLE_EMAIL,GOOGLE_KEY},blocks)),
-    ]);
+    if (!SHEET_ID || !GOOGLE_EMAIL || !GOOGLE_KEY) throw new Error('Invalid Sheets configuration');
+    await sync(env.DB,scheduledTime,blocks=>writeSheets({SHEET_ID,GOOGLE_EMAIL,GOOGLE_KEY},blocks));
   },
   async fetch(request:Request, env:Env) {
     if (request.method!=='POST' || new URL(request.url).pathname!=='/telegram') return new Response(null,{status:404});

@@ -356,6 +356,33 @@ test('old reminder cannot mark attendance and a duplicate callback cannot toggle
   expect((await directory(env.DB).get(42))?.arrive).toBe(1);
 });
 
+test('morning cron sends reminders without Google and removes only updates older than seven days',async()=>{
+  const scheduledTime=Date.parse('2026-12-26T05:30:00Z');
+  const cutoff=scheduledTime/1000-7*86400;
+  await env.DB.prepare('UPDATE employees SET reminder=1').run();
+  await env.DB.prepare("INSERT INTO processed_updates VALUES (1,'old',?),(2,'boundary',?)").bind(cutoff-1,cutoff).run();
+  const event={scheduledTime,cron:'30 5 * * *',noRetry(){}};
+  await worker.scheduled(event,bindings);
+  expect(calls.filter(c=>c==='sendMessage')).toHaveLength(1);
+  expect(await env.DB.prepare('SELECT id FROM processed_updates').raw()).toEqual([[2]]);
+  await expect(worker.scheduled({...event,cron:'*/5 * * * *'},bindings)).rejects.toThrow('Invalid Sheets configuration');
+});
+
+test('events added during upload survive cleanup and retain their row numbers',async()=>{
+  const store=attendance(env.DB);
+  const now=Date.now();
+  await mark(store,42,{type:'late',delay:'10'},now,1);
+  await sync(env.DB,now,async()=>{
+    await mark(store,42,{type:'arrive',workshop:1},now,2);
+  });
+  expect(await env.DB.prepare('SELECT id FROM attendance_history').raw()).toEqual([[2]]);
+  await sync(env.DB,now+300000,async blocks=>{
+    expect(blocks[1].start).toBe(2);
+    expect(blocks[1].rows[0][3]).toBe('Приход');
+  });
+  expect(await env.DB.prepare('SELECT id FROM attendance_history').first()).toBeNull();
+});
+
 test('lost Sheets response rewrites the same rows; no work without changes; daily reset has no event', async()=>{
   const now=Date.parse('2026-12-22T17:59:00Z');
   const store=attendance(env.DB);
@@ -367,10 +394,14 @@ test('lost Sheets response rewrites the same rows; no work without changes; dail
     await write(blocks);
     throw Error('timeout');
   })).rejects.toThrow('timeout');
+  expect(await env.DB.prepare('SELECT id FROM attendance_history').raw()).toEqual([[1]]);
+  expect(await env.DB.prepare('SELECT id FROM audit').raw()).toEqual([[1]]);
   await Promise.all([sync(env.DB,now,write),sync(env.DB,now,write)]);
   await sync(env.DB,now,write);
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
+  expect(await env.DB.prepare('SELECT id FROM attendance_history').first()).toBeNull();
+  expect(await env.DB.prepare('SELECT id FROM audit').first()).toBeNull();
   expect(writes[0][0].rows[1]).toEqual(['Тест','На месте','Цех №1','20:59','']);
   expect(writes[0][2].rows[1][4]).toBe('=1+1');
   await sync(env.DB,now+60000,write);

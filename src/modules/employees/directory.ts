@@ -42,7 +42,7 @@ export function directory(db: D1Database) {
   // Each mutation is guarded by a unique operation id, not changes() across D1 statements.
   const allowed = 'EXISTS (SELECT 1 FROM audit WHERE op=?)';
   const fresh = 'EXISTS (SELECT 1 FROM processed_updates WHERE id=? AND attempt=?)';
-  const claim = (id:number,op:string) => sql('INSERT OR IGNORE INTO processed_updates VALUES (?,?)',id,op);
+  const claim = (id:number,op:string) => sql('INSERT OR IGNORE INTO processed_updates VALUES (?,?,unixepoch())',id,op);
 
   async function get(telegramId:number):Promise<Member|null> {
     const row = await sql('SELECT * FROM employees WHERE telegram_id=?',telegramId)

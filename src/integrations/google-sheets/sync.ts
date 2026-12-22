@@ -48,8 +48,13 @@ export async function sync(db:D1Database, now:number, write:(blocks:Block[])=>Pr
     ]);
     // Journals are append-only. A retry writes the same range, even if the HTTP response was lost.
     const pending = events.length===250 || records.length===250;
-    await db.prepare(`UPDATE sheet_progress SET history_id=?,audit_id=?,synced=?,day=?,expires=0,lease=NULL WHERE lease=?`)
-      .bind(events.at(-1)?.id??p.history_id,records.at(-1)?.id??p.audit_id,pending?-1:p.version,day,lease).run();
+    // Delete only through committed cursors, never a newer batch or an unconfirmed lease.
+    await db.batch([
+      db.prepare(`UPDATE sheet_progress SET history_id=?,audit_id=?,synced=?,day=?,expires=0,lease=NULL WHERE lease=?`)
+        .bind(events.at(-1)?.id??p.history_id,records.at(-1)?.id??p.audit_id,pending?-1:p.version,day,lease),
+      db.prepare('DELETE FROM attendance_history WHERE id <= (SELECT history_id FROM sheet_progress WHERE id=1)'),
+      db.prepare('DELETE FROM audit WHERE id <= (SELECT audit_id FROM sheet_progress WHERE id=1)'),
+    ]);
   } catch (error) {
     await db.prepare('UPDATE sheet_progress SET expires=0,lease=NULL WHERE lease=?').bind(lease).run();
     throw error;

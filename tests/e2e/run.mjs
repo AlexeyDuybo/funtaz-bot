@@ -105,13 +105,17 @@ async function run() {
   if (query(`SELECT 1 FROM employees WHERE telegram_id=${stranger.id}`).length)
     throw Error('Stranger unexpectedly registered');
   query(`DELETE FROM employees WHERE telegram_id=${mechanic.id} AND name='Механик E2E'`);
-  const historyFor = id => `employee_id=(SELECT id FROM employees WHERE telegram_id=${id})`;
+  // A cron can drain either queue at any point during the Telegram conversation.
+  const positions = () => query(`SELECT
+    max(history_id,coalesce((SELECT max(id) FROM attendance_history),0)) AS history,
+    max(audit_id,coalesce((SELECT max(id) FROM audit),0)) AS audit
+    FROM sheet_progress`)[0];
   const start = await ask(bots,'/start');
   if (start.text.startsWith('Вы на работе')) {
     await sleep(1100);
     await ask(bots,'🔴 Я ушёл');
   }
-  const before = query('SELECT coalesce(max(id),0) AS id FROM attendance_history')[0].id;
+  const before = positions();
   for (const [text, expected] of [
     ['Цех 1','✅ Вы на работе · Цех №1'],
     ['/status','🔧 Цех №1 — '],
@@ -130,8 +134,6 @@ async function run() {
     if (text === '/status' && reply.reply_markup?.inline_keyboard[0][0].callback_data !== 'refresh')
       throw Error('No refresh button');
   }
-  const events = query(`SELECT id,action FROM attendance_history WHERE id>${before} AND ${historyFor(tester.id)} ORDER BY id`);
-  if (events.map(e=>e.action).join() !== 'arrive,leave') throw Error('Wrong D1 actions');
   console.log('Telegram → Worker → D1 → Telegram OK');
   const guest = {app,tester:stranger};
   const employee = {app,tester:mechanic};
@@ -197,15 +199,21 @@ async function run() {
     throw Error(`Unexpected subscriber notifications: ${notifications.length}`);
   const status = await ask(bots,'/status');
   checkList(status.text,'🟢 Без цеха — ','Механик E2E');
-  const audit = query("SELECT id,action FROM audit WHERE target='Механик E2E' ORDER BY id DESC LIMIT 2").reverse();
-  if (audit.length!==2 || audit[0].action!=='Выдача приглашения' || audit[1].action!=='Активация приглашения')
-    throw Error('Unexpected audit');
-  const moves = query(`SELECT id,action,workshop FROM attendance_history WHERE id>${events[1].id} AND ${historyFor(mechanic.id)} ORDER BY id`);
-  if (moves.map(e=>e.action).join()!=='late,arrive,move,late,arrive,leave,late,arrive' || moves[2].workshop!==2)
-    throw Error('Unexpected role history');
-  console.log('Семь уведомлений, общий список и аудит D1 OK');
+  const after = positions();
+  if (after.history-before.history<10 || after.audit-before.audit<2) throw Error('Missing D1 events');
+  console.log('Семь уведомлений, общий список и события D1 OK');
   console.log('Ожидание синхронизации D1 → Sheets');
-  await checkSheets(config.sheet,[...events,...moves],audit);
+  await checkSheets(config.sheet,before,after);
+  for (let i=0;i<5;i++) {
+    const [progress]=query(`SELECT history_id,audit_id,
+      EXISTS(SELECT 1 FROM attendance_history WHERE id<=history_id) AS old_history,
+      EXISTS(SELECT 1 FROM audit WHERE id<=audit_id) AS old_audit FROM sheet_progress`);
+    if (progress.history_id>=after.history && progress.audit_id>=after.audit &&
+        !progress.old_history && !progress.old_audit) break;
+    if (i===4) throw Error('D1 queues not drained');
+    await sleep(2000);
+  }
+  console.log('D1: подтверждённые записи удалены');
   console.log('Google Sheets: статусы, десять отметок и два события аудита OK');
 }
 
