@@ -1,0 +1,26 @@
+{
+  "name": "funtaz-bot",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "npm run test:integration && npm run test:deploy",
+    "test:integration": "tsc && tsc -p tests/integration && vitest run",
+    "test:deploy": "node --env-file=.env tests/e2e/run.mjs deploy",
+    "test:e2e": "node --env-file=.env tests/e2e/run.mjs",
+    "chat": "node --env-file=.env tests/e2e/run.mjs chat"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.171.1"
+  },
+  "dependencies": {
+    "grammy": "^1.48.0"
+  }
+}

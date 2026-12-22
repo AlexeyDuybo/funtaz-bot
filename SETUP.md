@@ -1,0 +1,46 @@
+# Локальная настройка Funtaz
+
+Только тестовое окружение. Не присылайте ключи в чат. На текущей машине зависимости установлены, приватный файл `.env` и каталог для ключа уже созданы. Начните с шага 1.
+
+На новой машине нужны Git, Node.js 24 и npm. Из корня проекта:
+
+```sh
+npm ci
+git config core.hooksPath .githooks
+(umask 077; mkdir -p "$HOME/.config/funtaz"; test -e .env || cp .env.example .env)
+git check-ignore .env
+```
+
+Последняя команда должна вывести `.env`. Заполняйте файл локально в редакторе. Не копируйте его целиком в Worker: учётные данные клиента Telegram нужны только локальным тестам.
+
+## 1. Cloudflare
+
+Войдите в [Cloudflare](https://dash.cloudflare.com/) через браузер из терминала проекта:
+
+```sh
+npx wrangler login
+npx wrangler whoami
+```
+
+Проверьте, что это аккаунт для тестов. Если аккаунтов несколько, уточните целевой до создания ресурсов. Отдельный токен в файле не нужен. Worker и D1 пока создавать вручную не требуется.
+
+## 2. Telegram
+
+В BotFather включите Bot Management Mode у управляющего бота. Сохраните его токен в `TELEGRAM_MANAGER_BOT_TOKEN`. Для обоих дочерних ботов `funtaz_test_bot` и `funtaz_tester_bot` включите Bot-to-Bot Communication. Тестировщик использует getUpdates: не назначайте ему webhook и не запускайте два клиента параллельно.
+
+На этой машине уже есть приватный `.secrets/test.json`. Для другой машины перенесите его защищённым способом (каталог 700, файл 600). Поля: `ids` — числовые ID приложения и тестировщика по порядку из managed_bot, `secret` — случайный 32-байтный секрет webhook в hex, `sheet` — ID разрешённой тестовой таблицы. Не добавляйте файл в Git.
+
+## 3. Google Sheets
+
+1. В [Google Cloud](https://console.cloud.google.com/) выберите или создайте проект для тестов и включите [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com).
+2. Создайте [сервисный аккаунт](https://console.cloud.google.com/iam-admin/serviceaccounts) для тестов без административных ролей проекта. В разделе **Keys → Add key → Create new key → JSON** скачайте ключ.
+3. Переместите JSON из загрузок в `~/.config/funtaz/google-service-account-test.json` вне репозитория. Ограничьте доступ: `chmod 600 ~/.config/funtaz/google-service-account-test.json`. В `GOOGLE_SERVICE_ACCOUNT_FILE` укажите полный путь без тильды (на этой машине уже заполнен).
+4. Создайте [пустую таблицу](https://sheets.new/) «Funtaz TEST». Предоставьте адресу сервисного аккаунта (`client_email`) право редактора только на эту таблицу. Не включайте публичный доступ.
+5. Из URL вида `https://docs.google.com/spreadsheets/d/ID/edit` перенесите только часть `ID` в `GOOGLE_TEST_SPREADSHEET_ID`, не номер листа `gid`.
+
+## Локальная проверка
+
+- `npm run test:integration` — проверка типов, Workers Runtime, локальная D1.
+- `npm test` — локальные проверки, миграции, деплой в funtaz-test, регистрация webhook и E2E. Меняет тестовые данные.
+- `npm run test:e2e` — повтор E2E на уже развёрнутом Worker. Проверка Sheets создаёт и удаляет собственный временный лист.
+- `npm run chat -- /status` или `npm run chat -- '🟢 Пришёл — Цех №1'` — запрос от вымышленного механика через Telegram. Не запускайте одновременно с тестами.

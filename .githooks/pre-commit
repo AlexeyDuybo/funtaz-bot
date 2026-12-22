@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+  echo 'Рабочая копия отличается от индекса. Проверьте git status перед тестами.' >&2
+  exit 1
+fi
+exec npm test

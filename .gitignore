@@ -1,0 +1,17 @@
+node_modules/
+.wrangler/
+dist/
+coverage/
+*.log
+.DS_Store
+
+.env
+.env.*
+!.env.example
+.dev.vars*
+*.session*
+*.pem
+*.p12
+*service-account*.json
+credentials*.json
+.secrets
