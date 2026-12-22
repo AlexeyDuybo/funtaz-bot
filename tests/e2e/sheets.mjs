@@ -8,17 +8,20 @@ export async function credentials(id) {
   return {SHEET_ID:id, GOOGLE_EMAIL:key.client_email, GOOGLE_KEY:key.private_key};
 }
 
-export async function checkSheets(id,firstEvent,firstAudit) {
+export async function checkSheets(id,events,records) {
   const sheets = await sheetsApi(await credentials(id));
   const deadline = Date.now()+120000;
-  const ranges = ['Сейчас!A2:E',`История!A${firstEvent+1}:E${firstEvent+7}`,`Аудит!A${firstAudit+1}:F${firstAudit+2}`];
+  const ranges = ['Сейчас!A2:E',...events.map(e=>`История!A${e.id+1}:E${e.id+1}`),
+    ...records.map(e=>`Аудит!A${e.id+1}:F${e.id+1}`)];
   const query = new URLSearchParams();
   for (const range of ranges) query.append('ranges',range);
   while (Date.now()<deadline) {
     const meta = await sheets('?fields=sheets(properties(title))');
     if (ranges.every(range=>meta.sheets.some(s=>s.properties.title===range.split('!')[0]))) {
       const result = await sheets(`/values:batchGet?${query}`);
-      const [people,history,audit] = result.valueRanges.map(r=>r.values??[]);
+      const [people,...rows] = result.valueRanges.map(r=>r.values??[]);
+      const history=rows.slice(0,events.length).flat();
+      const audit=rows.slice(events.length).flat();
       if (people.some(r=>r[0]==='Механик E2E' && r[1]==='На месте') &&
         people.some(r=>r[0]==='Тестовый механик' && r[1]==='Ушёл') &&
         history.map(r=>r[3]).join() === 'Приход,Уход,Опоздание,Приход,Смена цеха,Уход,Приход' &&

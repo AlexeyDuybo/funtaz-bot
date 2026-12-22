@@ -126,8 +126,9 @@ export default {
       const from = update.message?.from ?? update.callback_query?.from;
       if (!from) return new Response(null);
       if (!configured(env)) return new Response(null,{status:503});
-      const allowed = env.TESTER_ID ? env.TESTER_ID.split(',').includes(String(from.id)) : from.is_bot===false;
-      if (!allowed) return new Response(null);
+      // Humans register by invitation in both environments. Only test bots may also participate.
+      const testBot = from.is_bot===true && env.TESTER_ID?.split(',').includes(String(from.id));
+      if (from.is_bot!==false && !testBot) return new Response(null);
       const bot = application(env);
       await bot.init();
       await bot.handleUpdate(update);

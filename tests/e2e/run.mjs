@@ -48,6 +48,15 @@ async function checkDialogs(bots,employee) {
   console.log('Меню напоминания, подтверждение имени и отмена через /start OK');
 }
 
+function checkList(text,heading,name) {
+  const groups=text.split('\n\n').slice(1).map(group=>group.split('\n'));
+  const size=groups.reduce((n,g)=>n+g.length-1,0);
+  const present=groups.filter(([label])=>/^(🔧|🟢)/u.test(label)).reduce((n,g)=>n+g.length-1,0);
+  if (!text.includes(`На месте: ${present} из ${size}\n`) ||
+      !groups.some(g=>g[0].startsWith(heading) && g.includes(`• ${name}`)))
+    throw Error('Wrong attendance group or total');
+}
+
 async function run() {
   const bots = await connect();
   const {app, tester, mechanic, stranger} = bots;
@@ -72,11 +81,6 @@ async function run() {
     query(`INSERT INTO employees(telegram_id,name,name_key,is_admin) VALUES (${tester.id},'Тестовый механик','тестовый механик',1)
       ON CONFLICT(telegram_id) DO UPDATE SET name_key='тестовый механик',is_admin=1 WHERE name='Тестовый механик'`);
     const allowed=[tester.id,mechanic.id,stranger.id];
-    if (config.manualId!==undefined) {
-      if (!Number.isSafeInteger(config.manualId) || config.manualId<=0 || config.ids.includes(config.manualId))
-        throw Error('Invalid manual tester');
-      allowed.push(config.manualId);
-    }
     const path = '.secrets/deploy.json';
     await writeFile(path, JSON.stringify({
       ...await credentials(config.sheet),
@@ -101,23 +105,18 @@ async function run() {
   if (query(`SELECT 1 FROM employees WHERE telegram_id=${stranger.id}`).length)
     throw Error('Stranger unexpectedly registered');
   query(`DELETE FROM employees WHERE telegram_id=${mechanic.id} AND name='Механик E2E'`);
-  const count = () => query('SELECT COUNT(*) AS n FROM attendance_history')[0].n;
+  const historyFor = id => `employee_id=(SELECT id FROM employees WHERE telegram_id=${id})`;
   const start = await ask(bots,'/start');
   if (start.text.startsWith('Вы на работе')) {
     await sleep(1100);
     await ask(bots,'🔴 Я ушёл');
   }
-  const [others]=query(`SELECT count(*) AS total,
-    count(*) FILTER (WHERE json_extract(state,'$.day')=date('now','-18 hours')
-      AND json_extract(state,'$.status')='present') AS present
-    FROM employees WHERE telegram_id<>${tester.id}`);
-  const summary=(present,total)=>`На месте: ${others.present+present} из ${others.total+total}\n`;
-  const before = count();
+  const before = query('SELECT coalesce(max(id),0) AS id FROM attendance_history')[0].id;
   for (const [text, expected] of [
     ['🟢 Пришёл — Цех №1','✅ Вы на работе · Цех №1'],
-    ['/status',summary(1,1)],
+    ['/status','🔧 Цех №1 — '],
     ['🔴 Я ушёл','✅ Вы ушли'],
-    ['/status',summary(0,1)],
+    ['/status','🔴 Ушли — '],
     ['/subscriptions','О чём сообщать?'],
     ['/reminder','08:30 МСК'],
     ['⚙️ Ещё','⚙️ Ещё'],
@@ -127,11 +126,11 @@ async function run() {
     if (!reply.text.includes(expected)) throw Error(`Unexpected response: ${text}`);
     if (text === '⚙️ Ещё' && !reply.reply_markup?.inline_keyboard.flat().some(b=>b.callback_data==='invite'))
       throw Error('Admin menu missing');
+    if (text === '/status') checkList(reply.text,expected,'Тестовый механик');
     if (text === '/status' && reply.reply_markup?.inline_keyboard[0][0].callback_data !== 'refresh')
       throw Error('No refresh button');
   }
-  if (count() !== before + 2) throw Error('Unexpected D1 history');
-  const events = query('SELECT id,action FROM attendance_history ORDER BY id DESC LIMIT 2').reverse();
+  const events = query(`SELECT id,action FROM attendance_history WHERE id>${before} AND ${historyFor(tester.id)} ORDER BY id`);
   if (events.map(e=>e.action).join() !== 'arrive,leave') throw Error('Wrong D1 actions');
   console.log('Telegram → Worker → D1 → Telegram OK');
   const guest = {app,tester:stranger};
@@ -185,23 +184,22 @@ async function run() {
       throw Error(`Unexpected employee response: ${command}`);
   }
   const notifications = (await tester.call('getUpdates',{offset}))
-    .map(u=>u.message).filter(m=>m?.from.id===app.id && m.chat.type==='private');
+    .map(u=>u.message).filter(m=>m?.from.id===app.id && m.chat.type==='private' && m.text?.includes('Механик E2E'));
   const expected = ['🟠 Механик E2E опаздывает','🟢 Механик E2E на месте · Цех №1',
     '🔴 Механик E2E ушёл','🟢 Механик E2E на месте · Без цеха'];
   if (notifications.length!==4 || expected.some((s,i)=>!notifications[i].text?.startsWith(s)))
     throw Error(`Unexpected subscriber notifications: ${notifications.length}`);
   const status = await ask(bots,'/status');
-  if (!status.text.includes(summary(1,2)) || !status.text.includes('• Механик E2E'))
-    throw Error('Admin cannot see mechanic status');
-  const audit = query('SELECT id,action FROM audit ORDER BY id DESC LIMIT 2').reverse();
+  checkList(status.text,'🟢 Без цеха — ','Механик E2E');
+  const audit = query("SELECT id,action FROM audit WHERE target='Механик E2E' ORDER BY id DESC LIMIT 2").reverse();
   if (audit.length!==2 || audit[0].action!=='Выдача приглашения' || audit[1].action!=='Активация приглашения')
     throw Error('Unexpected audit');
-  const moves = query(`SELECT action,workshop FROM attendance_history WHERE id>${events[1].id} ORDER BY id`);
+  const moves = query(`SELECT id,action,workshop FROM attendance_history WHERE id>${events[1].id} AND ${historyFor(mechanic.id)} ORDER BY id`);
   if (moves.map(e=>e.action).join()!=='late,arrive,move,leave,arrive' || moves[2].workshop!==2)
     throw Error('Unexpected role history');
   console.log('Четыре уведомления, общий список и аудит D1 OK');
   console.log('Ожидание синхронизации D1 → Sheets');
-  await checkSheets(config.sheet,events[0].id,audit[0].id);
+  await checkSheets(config.sheet,[...events,...moves],audit);
   console.log('Google Sheets: статусы, семь отметок и два события аудита OK');
 }
 

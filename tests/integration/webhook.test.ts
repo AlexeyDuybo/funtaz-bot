@@ -39,10 +39,40 @@ function send(update: object, secret='local', config:Parameters<typeof worker.fe
   }), config);
 }
 
-test('invalid secret and strangers never reach Telegram API', async () => {
+test('invalid secret and unlisted bots never reach Telegram API', async () => {
   expect((await send({update_id:1,message}, 'wrong')).status).toBe(403);
   await send({update_id:2,message:{...message,from:{...user,id:99}}});
   expect(calls).toEqual([]);
+});
+
+test.each(['test','production'])('human invitation and revocation in %s',async mode=>{
+  const config=mode==='test'?bindings:{DB:env.DB,BOT_TOKEN:'123:fake',WEBHOOK_SECRET:'local',PRODUCTION_BOT_ID:'123'};
+  const people=directory(env.DB);
+  const admin=(await people.get(42))!;
+  const token=await people.invite(admin.id,'Гость',1);
+  expect(token).toBeTruthy();
+  let update=1;
+  async function visit(text:string,is_bot=false) {
+    const guest={...message,text,from:{...user,id:88,is_bot},chat:{...message.chat,id:88}};
+    expect((await send({update_id:++update,message:guest},'local',config)).status).toBe(200);
+  }
+  const start=`/start ${token}`;
+  await visit(start,true);
+  expect(calls).toEqual([]);
+  await visit(message.text);
+  await visit('/start invalid');
+  expect(await people.get(88)).toBeNull();
+  await visit(start);
+  const guest=(await people.get(88))!;
+  expect(guest).toMatchObject({name:'Гость',is_admin:0,state:null});
+  await visit(message.text);
+  expect((await people.get(88))?.state?.status).toBe('present');
+  await people.dialog(admin.id,{kind:'remove',target:guest.id,previous:guest.name,admin:0,confirmation:'ok'});
+  expect(await people.confirm(admin.id,'ok',++update)).toBe(true);
+  await visit(start);
+  await visit(message.text);
+  expect(await people.get(88)).toBeNull();
+  expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM attendance_history').first('n')).toBe(1);
 });
 
 test('production requires a matching bot, excludes bots and still requires registration',async()=>{
