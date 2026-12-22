@@ -24,8 +24,11 @@ export async function notify(db:D1Database, actor:number, name:string, action:Ac
 export async function remind(db:D1Database, now:number, send:Deliver) {
   if (clock(now)!=='08:30') return;
   const day = workDay(now);
+  // At 08:30 Moscow it is 05:30 on the same UTC date. Monday is bit zero.
+  const weekday = (new Date(now).getUTCDay()+6)%7;
   const {results} = await db.prepare(`UPDATE employees SET reminded_on=?
-    WHERE reminder=1 AND reminded_on IS NOT ? RETURNING telegram_id,hidden`).bind(day,day).all<{telegram_id:number;hidden:number}>();
+    WHERE reminder=1 AND (reminder_days & ?)<>0 AND reminded_on IS NOT ?
+    RETURNING telegram_id,hidden`).bind(day,1 << weekday,day).all<{telegram_id:number;hidden:number}>();
   await Promise.allSettled(results.map(e=>e.hidden
     ? send(e.telegram_id,'Доброе утро! Вы скрыты из списка. Отметки недоступны.')
     : send(e.telegram_id,'Доброе утро! Не забудьте отметиться.',day)));

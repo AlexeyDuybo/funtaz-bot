@@ -363,6 +363,47 @@ test('reminder switches persist and a current reminder cannot move an employee a
   expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM attendance_history').first('n')).toBe(1);
 });
 
+test('weekday buttons persist, select all never clears, and disabled settings ignore stale buttons',async()=>{
+  const {interact}=telegramDialog();
+  const days=async()=> (await directory(env.DB).get(42))?.reminder_days;
+  expect(JSON.stringify(await interact('toggle:reminder'))).toContain('✅ Все дни');
+  await interact('day:all');
+  expect(await days()).toBe(127);
+  expect(JSON.stringify(await interact('day:6'))).toContain('⬜ Вс');
+  expect(await days()).toBe(63);
+  await interact('toggle:reminder');
+  await interact('day:all');
+  expect(JSON.stringify(await interact('/reminder',false))).not.toContain('day:');
+  expect(JSON.stringify(await interact('toggle:reminder'))).toContain('⬜ Вс');
+  for (let i=0;i<6;i++) await interact(`day:${i}`);
+  expect(await days()).toBe(0);
+  expect((await interact('/reminder',false))?.text).toContain('Дни не выбраны');
+  const sent=vi.fn(async()=>{});
+  await remind(env.DB,Date.parse('2026-12-21T05:30:00Z'),sent);
+  expect(sent).not.toHaveBeenCalled();
+  await interact('day:all');
+  await interact('day:0');
+  expect(await days()).toBe(126);
+  const db=directory(env.DB);
+  const actor=(await db.get(42))!.id;
+  await db.reminderDay(actor,'0',501);
+  await db.reminderDay(actor,'0',501);
+  expect(await days()).toBe(127);
+});
+
+test('each weekday only reaches its own subscribers from Monday through Sunday',async()=>{
+  const monday=Date.parse('2026-12-21T05:30:00Z');
+  for(let i=0;i<7;i++) {
+    await env.DB.prepare('INSERT INTO employees(telegram_id,name,name_key,reminder,reminder_days) VALUES (?,?,?,1,?)')
+      .bind(100+i,String(i),String(i),1<<i).run();
+  }
+  for(let i=0;i<7;i++) {
+    const ids:number[]=[];
+    await remind(env.DB,monday+i*86400000,async id=>ids.push(id));
+    expect(ids).toEqual([100+i]);
+  }
+});
+
 test('weekend reminders cover all statuses once each day, excluding opted-out employees',async()=>{
   const saturday=Date.parse('2026-12-26T05:30:00Z');
   await env.DB.exec("INSERT INTO employees(telegram_id,name,name_key,reminder) VALUES (43,'A','a',1),(44,'B','b',1),(45,'C','c',1),(46,'D','d',1)");

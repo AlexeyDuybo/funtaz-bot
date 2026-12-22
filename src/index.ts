@@ -76,12 +76,21 @@ function application(env:Env) {
       return;
     }
     const toggle = /^toggle:(late|arrive|leave|reminder)$/.exec(data??'');
-    if (toggle || ['/subscriptions','/reminder'].includes(text) || data==='subscriptions' || data==='reminder') {
+    const day = /^day:(all|[0-6])$/.exec(data??'');
+    if (toggle || day || ['/subscriptions','/reminder'].includes(text) || data==='subscriptions' || data==='reminder') {
+      if (day) await employees.reminderDay(me.id,day[1],id);
       if (toggle) await employees.toggle(me.id,toggle[1] as Setting,id);
       const updated = await employees.get(from.id);
       if (!updated) return;
-      const panel = settings(updated,(toggle?.[1]??data??text.slice(1))==='reminder');
-      if (toggle) await ctx.editMessageText(panel.text,{reply_markup:panel.keyboard});
+      const panel = settings(updated,Boolean(day) || (toggle?.[1]??data??text.slice(1))==='reminder');
+      if (toggle || day) {
+        // Telegram rejects edits that leave the message and buttons unchanged.
+        const original=ctx.callbackQuery?.message;
+        const labels=original?.reply_markup?.inline_keyboard.flat().map(b=>b.text);
+        const buttons=panel.keyboard.inline_keyboard.flat();
+        if (original?.text===panel.text && labels?.length===buttons.length && labels.every((label,i)=>label===buttons[i].text)) return;
+        await ctx.editMessageText(panel.text,{reply_markup:panel.keyboard});
+      }
       else await ctx.reply(panel.text,{reply_markup:panel.keyboard});
       return;
     }

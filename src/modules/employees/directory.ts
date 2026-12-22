@@ -20,6 +20,7 @@ export interface Member extends Record<Setting,number> {
   name: string;
   is_admin: number;
   hidden: number;
+  reminder_days: number;
   dialog: Dialog | null;
   state: State | null;
 }
@@ -132,6 +133,15 @@ export function directory(db: D1Database) {
         sql('UPDATE employees SET dialog=NULL WHERE id=? AND dialog=?',actor,row.dialog),
       ]);
       return audit.results.length===1;
+    },
+    async reminderDay(actor:number, day:string, update:number) {
+      if (!/^(all|[0-6])$/.test(day)) return;
+      const op = crypto.randomUUID();
+      const bit = day==='all' ? 0 : 1 << Number(day);
+      // SQLite has no XOR. Subtract the selected bit twice when it was already set.
+      await db.batch([claim(update,op),sql(`UPDATE employees SET reminder_days=
+        CASE WHEN ?=0 THEN 127 ELSE reminder_days + ? - 2*(reminder_days & ?) END
+        WHERE id=? AND reminder=1 AND ${fresh}`,bit,bit,bit,actor,update,op)]);
     },
     async toggle(actor:number, setting:Setting, update:number) {
       if (!['late','arrive','leave','reminder'].includes(setting)) return;

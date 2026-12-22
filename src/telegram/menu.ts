@@ -59,9 +59,22 @@ export function more(me:Member, sheet?:string) {
 
 export function settings(me:Member, reminder:boolean) {
   const menu = new InlineKeyboard();
-  if (reminder) menu.text(me.reminder?'Выключить':'Включить','toggle:reminder');
-  else for (const [k,v] of [['late','Опоздания'],['arrive','Приходы'],['leave','Уходы']] as const)
-    menu.text(`${me[k]?"✅":"⬜"} ${v}`,`toggle:${k}`).row();
-  return {text:reminder?`⏰ Ежедневно в 08:30 МСК · ${me.reminder?"включено":"выключено"}`:'🔔 О чём сообщать?',
-    keyboard:menu.row().text('⬅️ Назад','more')};
+  let text='🔔 О чём сообщать?';
+  if (reminder) {
+    text=`⏰ 08:30 МСК · ${me.reminder?'включено':'выключено'}`;
+    menu.text(me.reminder?'Выключить':'Включить','toggle:reminder');
+    if (me.reminder) {
+      text+=me.reminder_days?'\nВыберите дни недели:':'\nДни не выбраны. Напоминания не придут.';
+      menu.row().text(me.reminder_days===127?'✅ Все дни':'Все дни','day:all');
+      const days=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+      days.forEach((label,i)=>{
+        if (i===0 || i===4) menu.row();
+        menu.text(`${me.reminder_days & (1<<i)?'✅':'⬜'} ${label}`,`day:${i}`);
+      });
+    }
+  } else {
+    for (const [k,v] of [['late','Опоздания'],['arrive','Приходы'],['leave','Уходы']] as const)
+      menu.text(`${me[k]?"✅":"⬜"} ${v}`,`toggle:${k}`).row();
+  }
+  return {text,keyboard:menu.row().text('⬅️ Назад','more')};
 }

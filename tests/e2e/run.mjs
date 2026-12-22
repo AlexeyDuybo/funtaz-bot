@@ -31,6 +31,16 @@ async function checkDialogs(bots,employee) {
   // Prepare the state normally entered via the inline rename button.
   const admin=bots.tester.id;
   const member=bots.mechanic.id;
+  // Telegram bots can inspect but cannot press inline buttons.
+  try {
+    query(`UPDATE employees SET reminder=1,reminder_days=63 WHERE telegram_id=${member} AND name='Механик E2E'`);
+    const days=(await ask(employee,'/reminder')).reply_markup?.inline_keyboard.flat() ?? [];
+    const labels=['Все дни','✅ Пн','✅ Вт','✅ Ср','✅ Чт','✅ Пт','✅ Сб','⬜ Вс'];
+    if (!labels.every((label,i)=>days.some(b=>b.text===label && b.callback_data===`day:${i?i-1:'all'}`)))
+      throw Error('Wrong reminder weekdays');
+  } finally {
+    query(`UPDATE employees SET reminder=0,reminder_days=127 WHERE telegram_id=${member} AND name='Механик E2E'`);
+  }
   query(`UPDATE employees SET dialog=(SELECT json_object('kind','rename','target',id,
     'previous',name,'admin',is_admin) FROM employees WHERE telegram_id=${member})
     WHERE telegram_id=${admin} AND is_admin=1`);
