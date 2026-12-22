@@ -25,7 +25,7 @@ export async function sync(db:D1Database, now:number, write:(blocks:Block[])=>Pr
   try {
     type Person = {name:string;state:string|null};
     const [employees,history,audit] = await db.batch<Person | Event | Audit>([
-      db.prepare('SELECT name,state FROM employees ORDER BY name_key'),
+      db.prepare('SELECT name,state FROM employees WHERE hidden=0 ORDER BY name_key'),
       db.prepare('SELECT * FROM attendance_history WHERE id>? ORDER BY id LIMIT 250').bind(p.history_id),
       db.prepare('SELECT * FROM audit WHERE id>? ORDER BY id LIMIT 250').bind(p.audit_id),
     ]);

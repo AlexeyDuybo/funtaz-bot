@@ -1,7 +1,7 @@
 import { current } from '../modules/attendance/status';
 
 export async function list(db: D1Database, now: number) {
-  const {results} = await db.prepare('SELECT name,state FROM employees').all<{name:string;state:string|null}>();
+  const {results} = await db.prepare('SELECT name,state FROM employees WHERE hidden=0').all<{name:string;state:string|null}>();
   const groups = ['🔧 Цех №1','🔧 Цех №2','🟢 Без цеха','🟠 Опаздывают','🔴 Ушли','⚪ Не отмечались'];
   const names = groups.map(() => [] as string[]);
   let total = 0;

@@ -25,6 +25,8 @@ export async function remind(db:D1Database, now:number, send:Deliver) {
   if (clock(now)!=='08:30') return;
   const day = workDay(now);
   const {results} = await db.prepare(`UPDATE employees SET reminded_on=?
-    WHERE reminder=1 AND reminded_on IS NOT ? RETURNING telegram_id`).bind(day,day).all<{telegram_id:number}>();
-  await Promise.allSettled(results.map(e=>send(e.telegram_id,'Доброе утро! Не забудьте отметиться.',day)));
+    WHERE reminder=1 AND reminded_on IS NOT ? RETURNING telegram_id,hidden`).bind(day,day).all<{telegram_id:number;hidden:number}>();
+  await Promise.allSettled(results.map(e=>e.hidden
+    ? send(e.telegram_id,'Доброе утро! Вы скрыты из списка. Отметки недоступны.')
+    : send(e.telegram_id,'Доброе утро! Не забудьте отметиться.',day)));
 }

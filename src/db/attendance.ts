@@ -16,7 +16,7 @@ export function attendance(db: D1Database): AttendanceStore {
         return false;
       }
       const update = db.prepare(`UPDATE employees SET state=?, action=?, changed_at=?, revision=revision+1
-        WHERE id=? AND revision=? AND EXISTS (SELECT 1 FROM processed_updates WHERE id=? AND attempt=?) RETURNING id`)
+        WHERE id=? AND hidden=0 AND revision=? AND EXISTS (SELECT 1 FROM processed_updates WHERE id=? AND attempt=?) RETURNING id`)
         .bind(JSON.stringify(state), action.type, now, employee.id, employee.revision, updateId, attempt);
       const [, result] = await db.batch([claim, update]);
       return result.results.length === 1;

@@ -115,6 +115,22 @@ async function run() {
     await sleep(1100);
     await ask(bots,'🔴 Я ушёл');
   }
+  // Bot API cannot click inline buttons. Prepare visibility in D1 for the pinned tester only.
+  const setHidden=value=>query(`UPDATE employees SET hidden=${value} WHERE telegram_id=${tester.id} AND is_admin=1`);
+  try {
+    setHidden(1);
+    const rejected=await ask(bots,'Цех 1');
+    if (!rejected.text.includes('Отметки недоступны')) throw Error('Hidden admin mark not rejected');
+    await sleep(1100);
+    const status=await ask(bots,'/status');
+    if (!status.text.includes('На месте:') || status.text.includes('• Тестовый механик\n'))
+      throw Error('Hidden admin list mismatch');
+    await sleep(1100);
+    const more=await ask(bots,'⚙️ Ещё');
+    if (!more.reply_markup?.inline_keyboard.flat().some(b=>b.callback_data?.startsWith('show:')))
+      throw Error('Missing show button');
+  } finally { setHidden(0); }
+  console.log('Скрытый администратор: отказ в отметке, список и меню OK (подготовка D1)');
   const before = positions();
   for (const [text, expected] of [
     ['Цех 1','✅ Вы на работе · Цех №1'],
@@ -128,7 +144,7 @@ async function run() {
     await sleep(1100);
     const reply = await ask(bots,text);
     if (!reply.text.includes(expected)) throw Error(`Unexpected response: ${text}`);
-    if (text === '⚙️ Ещё' && !reply.reply_markup?.inline_keyboard.flat().some(b=>b.callback_data==='invite'))
+    if (text === '⚙️ Ещё' && !['invite','hide:'].every(key=>reply.reply_markup?.inline_keyboard.flat().some(b=>b.callback_data?.startsWith(key))))
       throw Error('Admin menu missing');
     if (text === '/status') checkList(reply.text,expected,'Тестовый механик');
     if (text === '/status' && reply.reply_markup?.inline_keyboard[0][0].callback_data !== 'refresh')
@@ -160,7 +176,7 @@ async function run() {
   const menu = await ask(employee,'⚙️ Ещё');
   const buttons = menu.reply_markup?.inline_keyboard.flat();
   if (!buttons?.some(b=>b.callback_data==='subscriptions') ||
-    buttons.some(b=>['invite','people'].includes(b.callback_data))) throw Error('Incorrect employee menu');
+    buttons.some(b=>/^(invite|people|hide:|show:)/.test(b.callback_data))) throw Error('Incorrect employee menu');
   console.log('Посторонний, одноразовая регистрация и меню ролей OK');
 
   await sleep(1100);

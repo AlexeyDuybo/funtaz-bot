@@ -50,6 +50,7 @@ function application(env:Env) {
     if (!me) return void await ctx.reply(invite
       ? 'Доступ закрыт. Ссылка недействительна или имя занято. Попросите администратора уточнить имя и выдать новую ссылку.'
       : 'Доступ закрыт. Попросите администратора выдать приглашение.');
+    if (me.hidden && (text==='🟠 Опаздываю' || text==='🔄 Сменить цех')) return void await main(ctx,me);
     if (text==='🟠 Опаздываю') {
       return void await ctx.reply('Выберите время опоздания',{
         reply_markup:mainKeyboard(current(me.state,now).status==='present'),

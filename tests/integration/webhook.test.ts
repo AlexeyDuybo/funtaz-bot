@@ -264,6 +264,62 @@ test('names stay on one line and typed text cannot trigger admin callbacks',asyn
   expect((await people.get(42))?.name).toBe(admin.name);
 });
 
+test('hidden admin keeps subscriptions, reminders and management but cannot mark',async()=>{
+  const {interact,confirmation}=telegramDialog();
+  const me=(await directory(env.DB).get(42))!;
+  await env.DB.exec('UPDATE employees SET reminder=1,arrive=1');
+  await interact('Цех 1',false);
+  const hide=await confirmation(`hide:${me.id}`);
+  const hidden=await interact(hide);
+  expect(hidden?.text).toContain('Вы скрыты');
+  expect(JSON.stringify(hidden?.reply_markup)).not.toContain('Пришёл');
+  await interact(hide);
+  expect((await interact('/status',false))?.text).toContain('На месте: 0 из 0');
+  expect((await interact(`card:${me.id}`))?.text).toContain('Скрыт');
+  for (const command of ['10','Цех 1','🔴 Я ушёл','Цех №2','🔄 Сменить цех','🟠 Опаздываю'])
+    expect((await interact(command,false))?.text).toContain('Отметки недоступны');
+  await interact(`arrival:${workDay(Date.now())}:0`);
+  await interact('move:2');
+  const now=Date.parse('2026-12-26T05:30:00Z');
+  const sent=vi.fn(async (_id:number,_text:string,_day?:string)=>{});
+  await remind(env.DB,now,sent);
+  await notify(env.DB,99,'Коллега',{type:'arrive',workshop:1},now,sent);
+  expect(sent.mock.calls.map(c=>c[0])).toEqual([42,42]);
+  expect(sent.mock.calls[0][2]).toBeUndefined();
+  expect(await directory(env.DB).get(42)).toMatchObject({hidden:1,state:null,reminder:1,arrive:1});
+  await sync(env.DB,now,async blocks=>{
+    expect(blocks[0].rows).toHaveLength(1);
+    expect(blocks[1].rows).toHaveLength(2);
+    expect(blocks[2].rows).toHaveLength(2);
+  });
+  expect((await interact(await confirmation(`show:${me.id}`)))?.text).toBe('Не отмечались');
+  expect((await interact('Цех 1',false))?.text).toContain('✅');
+});
+
+test('only admins can change visibility, including for another employee',async()=>{
+  const {interact,confirmation}=telegramDialog();
+  await env.DB.exec("INSERT INTO employees(telegram_id,name,name_key) VALUES (43,'Мастер','мастер')");
+  const db=directory(env.DB);
+  const target=(await db.get(43))!.id;
+  expect(JSON.stringify(await interact(`card:${target}`))).toContain(`hide:${target}`);
+  await interact(await confirmation(`hide:${target}`));
+  expect((await interact('/status',false))?.text).not.toContain('Мастер');
+  expect((await interact('people'))?.reply_markup?.inline_keyboard?.flat()).toContainEqual(
+    expect.objectContaining({callback_data:`card:${target}`}));
+  const action={type:'arrive',workshop:1} as const;
+  expect(await mark(attendance(env.DB),43,action,Date.now(),101)).not.toBe('saved');
+  const stale=await confirmation(`show:${target}`);
+  await env.DB.exec('UPDATE employees SET is_admin=0 WHERE telegram_id=42');
+  await interact(stale);
+  expect(await interact(`show:${target}`)).toBeUndefined();
+  expect((await db.get(43))?.hidden).toBe(1);
+  await env.DB.exec('UPDATE employees SET is_admin=1 WHERE telegram_id=42');
+  await interact(await confirmation(`show:${target}`));
+  expect(await mark(attendance(env.DB),43,action,Date.now(),101)).not.toBe('saved');
+  expect(await mark(attendance(env.DB),43,action,Date.now(),102)).toBe('saved');
+  expect(await env.DB.prepare('SELECT action FROM audit ORDER BY id').raw()).toEqual([['Скрыть из списка'],['Показать в списке']]);
+});
+
 test('admin callbacks bind confirmation to the current card and recheck privileges',async()=>{
   await env.DB.exec("INSERT INTO employees(telegram_id,name,name_key) VALUES (43,'Механик','механик')");
   const people=directory(env.DB);

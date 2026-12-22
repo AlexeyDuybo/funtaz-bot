@@ -1,9 +1,10 @@
 import type { State } from '../attendance/status';
 
 export type Setting = 'late' | 'arrive' | 'leave' | 'reminder';
-export type Change = 'promote' | 'demote' | 'remove' | 'rename';
+export type Change = 'promote' | 'demote' | 'remove' | 'rename' | 'hide' | 'show';
 export const labels = {
   promote:'Назначить администратором', demote:'Снять права администратора',
+  hide:'Скрыть из списка', show:'Показать в списке',
   remove:'Удалить сотрудника', rename:'Изменить имя',
 };
 export interface Dialog {
@@ -18,6 +19,7 @@ export interface Member extends Record<Setting,number> {
   id: number;
   name: string;
   is_admin: number;
+  hidden: number;
   dialog: Dialog | null;
   state: State | null;
 }
@@ -53,8 +55,8 @@ export function directory(db: D1Database) {
   return {
     get,
     async list(actor:number) {
-      return (await sql(`SELECT id,name,is_admin,state FROM employees WHERE ${admin} ORDER BY name_key`,actor)
-        .all<{id:number;name:string;is_admin:number;state:string|null}>()).results;
+      return (await sql(`SELECT id,name,is_admin,hidden,state FROM employees WHERE ${admin} ORDER BY name_key`,actor)
+        .all<{id:number;name:string;is_admin:number;hidden:number;state:string|null}>()).results;
     },
     async dialog(actor:number, value:Dialog|null) {
       await sql('UPDATE employees SET dialog=? WHERE id=? AND is_admin=1',
@@ -99,7 +101,8 @@ export function directory(db: D1Database) {
       if (!row?.dialog) return false;
       const d:Dialog = JSON.parse(row.dialog);
       if (!confirmation || d.confirmation !== confirmation || !d.target || d.kind==='invite') return false;
-      if (actor===d.target && d.kind!=='rename') return false;
+      const visibility = d.kind==='hide' || d.kind==='show';
+      if (actor===d.target && d.kind!=='rename' && !visibility) return false;
       const name = displayName(d.name ?? '');
       if (d.kind==='rename' && !name) return false;
       if (d.kind==='promote' && d.admin || d.kind==='demote' && !d.admin) return false;
@@ -108,18 +111,23 @@ export function directory(db: D1Database) {
       let details = d.admin ? 'Администратор → Сотрудник' : 'Сотрудник → Администратор';
       if (d.kind==='rename') details=`${d.previous} → ${name}`;
       if (d.kind==='remove') details='';
+      if (visibility) details=d.kind==='hide'?'В списке → Скрыт':'Скрыт → В списке';
       const condition = ` WHERE id=? AND ${allowed}`;
       let change: D1PreparedStatement;
       if (d.kind==='remove') change=sql(`DELETE FROM employees${condition}`,d.target,op);
       else if (d.kind==='rename') change=sql(`UPDATE employees SET name=?,name_key=?${condition}`,name,key,d.target,op);
+      else if (visibility) change=sql(`UPDATE employees SET hidden=?,state=NULL,action=NULL,changed_at=NULL,
+        revision=revision+1${condition}`,Number(d.kind==='hide'),d.target,op);
       else change=sql(`UPDATE employees SET is_admin=?,dialog=NULL${condition}`,Number(d.kind==='promote'),d.target,op);
       const [,audit] = await db.batch([
         claim(update,op),
         sql(`INSERT INTO audit(op,at,actor,action,target,details)
           SELECT ?,?,a.name,?,t.name,? FROM employees a,employees t
           WHERE a.id=? AND a.is_admin=1 AND a.dialog=? AND t.id=? AND t.name=? AND t.is_admin=?
-          AND ${fresh} AND NOT EXISTS(SELECT 1 FROM employees WHERE name_key=? AND id<>t.id) RETURNING id`,
-          op,Date.now(),labels[d.kind],details,actor,row.dialog,d.target,d.previous,d.admin,update,op,key),
+          AND t.hidden IS NOT ? AND ${fresh}
+          AND NOT EXISTS(SELECT 1 FROM employees WHERE name_key=? AND id<>t.id) RETURNING id`,
+          op,Date.now(),labels[d.kind],details,actor,row.dialog,d.target,d.previous,d.admin,
+          visibility?Number(d.kind==='hide'):null,update,op,key),
         change,
         sql('UPDATE employees SET dialog=NULL WHERE id=? AND dialog=?',actor,row.dialog),
       ]);

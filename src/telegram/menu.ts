@@ -33,6 +33,9 @@ export function mainKeyboard(present:boolean) {
 }
 
 export function main(ctx:Context, me:Member, saved=false) {
+  if (me.hidden) return ctx.reply('Вы скрыты из списка. Отметки недоступны.',{
+    reply_markup:new Keyboard().resized().persistent().text('👥 Кто на месте?').row().text('⚙️ Ещё'),
+  });
   const state = current(me.state,Date.now());
   let text = 'Не отмечались';
   if (state.status==='late') text=state.delay ? `Вы опаздываете на ${state.delay} мин` : 'Вы опаздываете';
@@ -47,7 +50,10 @@ export function main(ctx:Context, me:Member, saved=false) {
 export function more(me:Member, sheet?:string) {
   const menu = new InlineKeyboard().text('🔔 Подписки','subscriptions').row().text('⏰ Моё напоминание','reminder').row();
   if (sheet) menu.url('📊 Открыть таблицу',`https://docs.google.com/spreadsheets/d/${sheet}`).row();
-  if (me.is_admin) menu.text('➕ Добавить сотрудника','invite').row().text('👥 Управление сотрудниками','people').row();
+  if (me.is_admin) {
+    menu.text(me.hidden?'Показать меня в списке':'Скрыть меня из списка',`${me.hidden?'show':'hide'}:${me.id}`).row();
+    menu.text('➕ Добавить сотрудника','invite').row().text('👥 Управление сотрудниками','people').row();
+  }
   return menu.text('❓ Помощь','help').row().text('⬅️ Назад','back');
 }
 
