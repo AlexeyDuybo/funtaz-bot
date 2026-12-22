@@ -15,8 +15,14 @@ interface Env extends Partial<Credentials> {
   DB: D1Database;
   BOT_TOKEN: string;
   WEBHOOK_SECRET: string;
-  TESTER_ID: string;
+  TESTER_ID?: string;
+  PRODUCTION_BOT_ID?: string;
+}
 
+function configured(env:Env) {
+  if (env.PRODUCTION_BOT_ID===undefined) return Boolean(env.TESTER_ID);
+  return env.TESTER_ID===undefined && /^\d+$/.test(env.PRODUCTION_BOT_ID) &&
+    env.BOT_TOKEN.startsWith(`${env.PRODUCTION_BOT_ID}:`);
 }
 
 function delivery(bot:Bot) {
@@ -41,7 +47,9 @@ function application(env:Env) {
     const invite = /^\/start ([a-zA-Z0-9_-]{1,64})$/.exec(text);
     if (invite) await employees.join(from.id,invite[1],id);
     const me = await employees.get(from.id);
-    if (!me) return void await ctx.reply('Доступ закрыт. Попросите администратора выдать приглашение.');
+    if (!me) return void await ctx.reply(invite
+      ? 'Доступ закрыт. Ссылка недействительна или имя занято. Попросите администратора уточнить имя и выдать новую ссылку.'
+      : 'Доступ закрыт. Попросите администратора выдать приглашение.');
     if (invite || text==='/start' || text==='Назад' || data==='back') {
       if (me.dialog) await employees.dialog(me.id,null);
       return void await main(ctx,me);
@@ -95,7 +103,7 @@ function application(env:Env) {
       await main(ctx,updated,result==='saved');
       return;
     }
-    if (me.is_admin && (data || me.dialog)) await admin(ctx,employees,me,data??text);
+    if (me.is_admin && (data || me.dialog)) await admin(ctx,employees,me);
   });
   return bot;
 }
@@ -103,7 +111,7 @@ function application(env:Env) {
 export default {
   async scheduled(event:ScheduledController, env:Env) {
     const {SHEET_ID, GOOGLE_EMAIL, GOOGLE_KEY} = env;
-    if (!SHEET_ID || !GOOGLE_EMAIL || !GOOGLE_KEY) throw Error('Sheets not configured');
+    if (!configured(env) || !SHEET_ID || !GOOGLE_EMAIL || !GOOGLE_KEY) throw new Error('Invalid Worker configuration');
     await Promise.all([
       remind(env.DB,event.scheduledTime,delivery(new Bot(env.BOT_TOKEN))),
       sync(env.DB,event.scheduledTime,blocks=>writeSheets({SHEET_ID,GOOGLE_EMAIL,GOOGLE_KEY},blocks)),
@@ -116,7 +124,10 @@ export default {
     try {
       const update = await request.json<Parameters<Bot['handleUpdate']>[0]>();
       const from = update.message?.from ?? update.callback_query?.from;
-      if (!from || !env.TESTER_ID.split(',').includes(String(from.id))) return new Response(null);
+      if (!from) return new Response(null);
+      if (!configured(env)) return new Response(null,{status:503});
+      const allowed = env.TESTER_ID ? env.TESTER_ID.split(',').includes(String(from.id)) : from.is_bot===false;
+      if (!allowed) return new Response(null);
       const bot = application(env);
       await bot.init();
       await bot.handleUpdate(update);

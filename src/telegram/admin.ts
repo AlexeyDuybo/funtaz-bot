@@ -1,8 +1,9 @@
 import { InlineKeyboard, type Context } from 'grammy';
 import { current } from '../modules/attendance/status';
-import { labels, type Change, type Dialog, type Directory, type Member } from '../modules/employees/directory';
+import { displayName, labels, type Change, type Dialog, type Directory, type Member } from '../modules/employees/directory';
 
-export async function admin(ctx: Context, db: Directory, me: Member, text: string) {
+export async function admin(ctx: Context, db: Directory, me: Member) {
+  const text = ctx.callbackQuery?.data ?? '';
   if (!me.is_admin) return;
   const reply = (message:string, keyboard?:InlineKeyboard) =>
     ctx.reply(message,{reply_markup:keyboard,link_preview_options:{is_disabled:true}});
@@ -52,10 +53,12 @@ export async function admin(ctx: Context, db: Directory, me: Member, text: strin
     return reply(`Введите новое имя для ${target.name}`,cancel());
   }
   if (ctx.callbackQuery || !me.dialog || me.dialog.confirmation) return;
-  if (me.dialog.kind==='rename' && text.trim()) return confirm({...me.dialog,name:text.trim()});
+  const name=displayName(ctx.message?.text ?? '');
+  if (!name) return reply('Введите имя одной строкой, от 1 до 64 символов.',cancel());
+  if (me.dialog.kind==='rename') return confirm({...me.dialog,name});
   if (me.dialog.kind==='invite') {
-    const token = await db.invite(me.id,text,ctx.update.update_id);
+    const token = await db.invite(me.id,name,ctx.update.update_id);
     return token ? reply(`Передайте лично: https://t.me/${ctx.me.username}?start=${token}`) :
-      reply('Укажите другое непустое имя.',cancel());
+      reply('Имя уже занято. Уточните имя, чтобы получить новую ссылку.',cancel());
   }
 }

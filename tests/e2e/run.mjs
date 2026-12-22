@@ -128,11 +128,16 @@ async function run() {
   const denied = async text => {
     const reply = await ask(guest,text);
     if (!reply.text.startsWith('Доступ закрыт.') || reply.reply_markup) throw Error('Stranger has access');
+    if (text.startsWith('/start ') && !reply.text.includes('новую ссылку')) throw Error('Missing invite guidance');
   };
   await denied('/status');
   // Simulate only the inline selections: open the invite dialog and subscribe the admin.
   query(`UPDATE employees SET dialog='{"kind":"invite"}', late=1, arrive=1, leave=1
     WHERE telegram_id=${tester.id} AND is_admin=1`);
+  const conflict = await ask(bots,'  ТЕСТОВЫЙ МЕХАНИК  ');
+  if (!conflict.text.includes('Имя уже занято') || conflict.text.includes('?start='))
+    throw Error('Name conflict not rejected');
+  await sleep(1100);
   const invitation = await ask(bots,'Механик E2E');
   const token = invitation.text.match(/https:\/\/t\.me\/funtaz_test_bot\?start=([a-f0-9]{32})$/)?.[1];
   if (!token) throw Error('Invite was not issued');

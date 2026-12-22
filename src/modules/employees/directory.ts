@@ -22,6 +22,11 @@ export interface Member extends Record<Setting,number> {
   state: State | null;
 }
 
+export function displayName(input:string) {
+  const name=input.trim().normalize('NFC');
+  return name && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name) && Array.from(name).length<=64 ? name : null;
+}
+
 function normalize(name: string) {
   return name.trim().normalize('NFC').toLowerCase();
 }
@@ -56,7 +61,7 @@ export function directory(db: D1Database) {
         value ? JSON.stringify(value) : null,actor).run();
     },
     async invite(actor:number, input:string, update:number) {
-      const name = input.trim();
+      const name = displayName(input);
       if (!name) return null;
       const key = normalize(name);
       const token = crypto.randomUUID().replaceAll('-','');
@@ -95,7 +100,7 @@ export function directory(db: D1Database) {
       const d:Dialog = JSON.parse(row.dialog);
       if (!confirmation || d.confirmation !== confirmation || !d.target || d.kind==='invite') return false;
       if (actor===d.target && d.kind!=='rename') return false;
-      const name = d.name?.trim();
+      const name = displayName(d.name ?? '');
       if (d.kind==='rename' && !name) return false;
       if (d.kind==='promote' && d.admin || d.kind==='demote' && !d.admin) return false;
       const key = normalize(name ?? '');
@@ -104,9 +109,10 @@ export function directory(db: D1Database) {
       if (d.kind==='rename') details=`${d.previous} → ${name}`;
       if (d.kind==='remove') details='';
       const condition = ` WHERE id=? AND ${allowed}`;
-      const change = d.kind==='remove' ? sql(`DELETE FROM employees${condition}`,d.target,op) :
-        d.kind==='rename' ? sql(`UPDATE employees SET name=?,name_key=?${condition}`,name,key,d.target,op) :
-        sql(`UPDATE employees SET is_admin=?,dialog=NULL${condition}`,Number(d.kind==='promote'),d.target,op);
+      let change: D1PreparedStatement;
+      if (d.kind==='remove') change=sql(`DELETE FROM employees${condition}`,d.target,op);
+      else if (d.kind==='rename') change=sql(`UPDATE employees SET name=?,name_key=?${condition}`,name,key,d.target,op);
+      else change=sql(`UPDATE employees SET is_admin=?,dialog=NULL${condition}`,Number(d.kind==='promote'),d.target,op);
       const [,audit] = await db.batch([
         claim(update,op),
         sql(`INSERT INTO audit(op,at,actor,action,target,details)

@@ -33,16 +33,33 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function send(update: object, secret='local') {
+function send(update: object, secret='local', config:Parameters<typeof worker.fetch>[1]=bindings) {
   return worker.fetch(new Request('https://local/telegram', {
     method:'POST', headers:{'X-Telegram-Bot-Api-Secret-Token':secret}, body:JSON.stringify(update),
-  }), bindings);
+  }), config);
 }
 
 test('invalid secret and strangers never reach Telegram API', async () => {
   expect((await send({update_id:1,message}, 'wrong')).status).toBe(403);
   await send({update_id:2,message:{...message,from:{...user,id:99}}});
   expect(calls).toEqual([]);
+});
+
+test('production requires a matching bot, excludes bots and still requires registration',async()=>{
+  const prod={DB:env.DB,BOT_TOKEN:'123:fake',WEBHOOK_SECRET:'local',PRODUCTION_BOT_ID:'123'};
+  const human={...message,from:{...user,is_bot:false}};
+  const update={update_id:1,message:human};
+  for (const config of [{...prod,PRODUCTION_BOT_ID:'999'},{...prod,TESTER_ID:'42'}]) {
+    expect((await send(update,'local',config)).status).toBe(503);
+  }
+  await send({update_id:2,message},'local',prod);
+  expect(calls).toEqual([]);
+  const guest={...human,from:{...human.from,id:88},chat:{...human.chat,id:88}};
+  await send({update_id:3,message:guest},'local',prod);
+  expect(await directory(env.DB).get(88)).toBeNull();
+  expect(await env.DB.prepare('SELECT * FROM attendance_history').first()).toBeNull();
+  await send(update,'local',prod);
+  expect((await directory(env.DB).get(42))?.state?.status).toBe('present');
 });
 
 test('one history event on concurrent delivery; stale arrival cannot undo departure', async () => {
@@ -173,6 +190,21 @@ function telegramDialog() {
   }
   return {interact,confirmation};
 }
+
+test('names stay on one line and typed text cannot trigger admin callbacks',async()=>{
+  const {interact}=telegramDialog();
+  await interact('invite');
+  for (const name of ['А'.repeat(65),'А\nБ','А\u2028Б']) {
+    expect((await interact(name,false))?.text).toContain('одной строкой');
+  }
+  await interact('people',false);
+  expect(await env.DB.prepare('SELECT name FROM invitations').first('name')).toBe('people');
+  const people=directory(env.DB);
+  const admin=(await people.get(42))!;
+  await people.dialog(admin.id,{kind:'rename',name:'А\nБ',target:admin.id,previous:admin.name,admin:1,confirmation:'ok'});
+  expect(await people.confirm(admin.id,'ok',99)).toBe(false);
+  expect((await people.get(42))?.name).toBe(admin.name);
+});
 
 test('admin callbacks bind confirmation to the current card and recheck privileges',async()=>{
   await env.DB.exec("INSERT INTO employees(telegram_id,name,name_key) VALUES (43,'Механик','механик')");
