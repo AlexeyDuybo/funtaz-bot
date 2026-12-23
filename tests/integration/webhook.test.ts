@@ -67,7 +67,7 @@ test.each(['test','production'])('human invitation and revocation in %s',async m
   expect(guest).toMatchObject({name:'Гость',is_admin:0,state:null});
   await visit(message.text);
   expect((await people.get(88))?.state?.status).toBe('present');
-  await people.dialog(admin.id,{kind:'remove',target:guest.id,previous:guest.name,admin:0,confirmation:'ok'});
+  await people.dialog(admin.id,{kind:'remove',target:guest.id,previous:guest.name,admin:0,confirmation:'ok'},++update);
   expect(await people.confirm(admin.id,'ok',++update)).toBe(true);
   await visit(start);
   await visit(message.text);
@@ -114,11 +114,19 @@ test('workshop keyboard, back, removal, legacy callback and stale choices', asyn
   const press=async(text:string)=>{
     expect((await send({update_id:++id,message:{...message,text}})).status).toBe(200);
     const rows=replies.at(-1)!.reply_markup.keyboard.map(row=>row.map(b=>b.text));
-    if (!rows.flat().includes('Назад')) expect(rows).toContainEqual(['🟠 Опаздываю','10','15','30+']);
-    if (rows.flat().includes('Цех 1')) expect(rows[0]).toEqual(['🟢 Пришёл','Цех 1','Цех 2']);
+    if (!rows.flat().includes('Назад')) expect(rows).toEqual([
+      ['🟢 Пришёл','Цех 1','Цех 2'],
+      ['🔴 Я ушёл','🔄 Сменить цех'],
+      ['🟠 Опаздываю','10','15','30+'],
+      ['👥 Кто на месте?'],
+      ['⚙️ Ещё'],
+    ]);
     return rows.flat();
   };
+  await press('/start');
+  await press('🔴 Я ушёл');
   expect(await press('🔄 Сменить цех')).toContain(message.text);
+  expect(await env.DB.prepare('SELECT id FROM attendance_history').first()).toBeNull();
   expect(await press(message.text)).toContain('🟠 Опаздываю');
   expect(await press('🟠 Опаздываю')).toContain('🔴 Я ушёл');
   expect((await attendance(env.DB).find(42))?.state?.status).toBe('present');
@@ -131,7 +139,7 @@ test('workshop keyboard, back, removal, legacy callback and stale choices', asyn
   expect(await press('Цех №1')).toContain(message.text);
   expect(await press('10')).toContain('🟠 Опаздываю');
   await press(message.text);
-  expect(await press('10')).not.toContain('🔄 Сменить цех');
+  expect(await press('10')).toContain('🔄 Сменить цех');
   await press('🟠 10 мин');
   await press('🟢 Пришёл');
   await press('Цех 2');
@@ -161,6 +169,27 @@ test('emulated refresh answers callback and updates the list', async () => {
   expect(response.status).toBe(200);
   expect(calls).toContain('answerCallbackQuery');
   expect(calls).toContain('editMessageText');
+});
+
+test('expired callback and failed edit do not lose or repeat a toggle',async()=>{
+  const config={...bindings,BOT_TOKEN:'987:fake'};
+  let edits=0;
+  vi.stubGlobal('fetch',async(url:string)=>{
+    const method=url.split('/').pop()!;
+    calls.push(method);
+    if (method==='answerCallbackQuery' || (method==='editMessageText' && ++edits===1))
+      return Response.json({ok:false,error_code:400,description:'Bad Request'});
+    return Response.json({ok:true,result:method==='getMe'?{...user,id:987,username:'other_bot'}:true});
+  });
+  const update={update_id:1,callback_query:{id:'query',from:user,message,data:'toggle:late',chat_instance:'1'}};
+  for (const status of [503,200]) {
+    expect((await send(update,'local',config)).status).toBe(status);
+    expect((await directory(env.DB).get(42))?.late).toBe(1);
+  }
+  expect(edits).toBe(2);
+  expect(calls.filter(c=>c==='getMe')).toHaveLength(1);
+  await send({update_id:2,message});
+  expect(calls.filter(c=>c==='getMe')).toHaveLength(2);
 });
 
 test('history failure rolls back both state and update claim', async () => {
@@ -200,7 +229,7 @@ test('confirmation binds target and permissions; history survives removal; rejoi
   let update=5;
   async function change(kind:Change, target:number, name?:string) {
     const row=(await people.get(target))!;
-    await people.dialog(admin.id,{kind,target:row.id,admin:row.is_admin,previous:row.name,confirmation:'ok',name});
+    await people.dialog(admin.id,{kind,target:row.id,admin:row.is_admin,previous:row.name,confirmation:'ok',name},update++);
     return people.confirm(admin.id,'ok',update++);
   }
   expect(await change('remove',42)).toBe(false);
@@ -259,7 +288,7 @@ test('names stay on one line and typed text cannot trigger admin callbacks',asyn
   expect(await env.DB.prepare('SELECT name FROM invitations').first('name')).toBe('people');
   const people=directory(env.DB);
   const admin=(await people.get(42))!;
-  await people.dialog(admin.id,{kind:'rename',name:'А\nБ',target:admin.id,previous:admin.name,admin:1,confirmation:'ok'});
+  await people.dialog(admin.id,{kind:'rename',name:'А\nБ',target:admin.id,previous:admin.name,admin:1,confirmation:'ok'},98);
   expect(await people.confirm(admin.id,'ok',99)).toBe(false);
   expect((await people.get(42))?.name).toBe(admin.name);
 });
@@ -318,6 +347,25 @@ test('only admins can change visibility, including for another employee',async()
   expect(await mark(attendance(env.DB),43,action,Date.now(),101)).not.toBe('saved');
   expect(await mark(attendance(env.DB),43,action,Date.now(),102)).toBe('saved');
   expect(await env.DB.prepare('SELECT action FROM audit ORDER BY id').raw()).toEqual([['Скрыть из списка'],['Показать в списке']]);
+});
+
+test.each(['/start','/start invalid','cancel','invite','back','Назад'])('redelivered %s preserves a newer rename',async input=>{
+  const people=directory(env.DB);
+  const admin=(await people.get(42))!;
+  const {interact,confirmation}=telegramDialog();
+  const button=!input.startsWith('/') && input!=='Назад';
+  await interact(input,button);
+  await interact(`rename:${admin.id}`);
+  const original=button
+    ? {update_id:1,callback_query:{id:'1',from:user,message,data:input,chat_instance:'1'}}
+    : {update_id:1,message:{...message,text:input}};
+  expect((await send(original)).status).toBe(200);
+  expect((await people.get(42))?.dialog?.kind).toBe('rename');
+  await confirmation('Новое имя',false);
+  await interact('invite');
+  await send({update_id:3,message:{...message,text:'Новое имя'}});
+  expect((await people.get(42))?.dialog?.kind).toBe('invite');
+  expect(await env.DB.prepare('SELECT name FROM invitations').first()).toBeNull();
 });
 
 test('admin callbacks bind confirmation to the current card and recheck privileges',async()=>{
@@ -438,9 +486,12 @@ test('notifications exclude sender and moves, isolate failures, deduplicate sett
   sent.length=0;
   await remind(env.DB,now-60000,deliver);
   expect(sent).toHaveLength(0);
-  await remind(env.DB,now,deliver);
-  await remind(env.DB,now,deliver);
+  await expect(remind(env.DB,now,deliver)).rejects.toThrow('Telegram reminder failures: 1');
   expect(sent.sort()).toEqual([43,44]);
+  sent.length=0;
+  const recovered=async(id:number)=>{sent.push(id);};
+  await Promise.all([remind(env.DB,now,recovered),remind(env.DB,now,recovered)]);
+  expect(sent).toEqual([43]);
 });
 
 test('old reminder cannot mark attendance and a duplicate callback cannot toggle twice', async()=>{
@@ -463,6 +514,31 @@ test('morning cron sends reminders without Google and removes only updates older
   expect(calls.filter(c=>c==='sendMessage')).toHaveLength(1);
   expect(await env.DB.prepare('SELECT id FROM processed_updates').raw()).toEqual([[2]]);
   await expect(worker.scheduled({...event,cron:'*/5 * * * *'},bindings)).rejects.toThrow('Invalid Sheets configuration');
+});
+
+test.each([249,250,251,501])('Sheets drains %i events across consecutive runs',async count=>{
+  const numbers = 'WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<?)';
+  await env.DB.batch([
+    env.DB.prepare(`${numbers} INSERT INTO attendance_history(employee_id,name,action,at)
+      SELECT 1,'E'||n,'leave',1 FROM seq`).bind(count),
+    env.DB.prepare(`${numbers} INSERT INTO audit(op,at,actor,action,target,details)
+      SELECT 'op'||n,1,'A'||n,'change','target','' FROM seq`).bind(751-count),
+  ]);
+  const journals:string[][]=[[],[]];
+  const now=Date.now();
+  for (let i=0;i<4;i++) await sync(env.DB,now+i*300000,async blocks=>{
+    for (const [j,block] of blocks.slice(1).entries()) {
+      if (!block.rows.length) continue;
+      expect(block.start).toBe(journals[j].length);
+      journals[j].push(...block.rows.map(row=>row[2]));
+    }
+  });
+  for (const [j,size] of [count,751-count].entries()) {
+    expect(journals[j].slice(1)).toEqual(Array.from({length:size},(_,i)=>(j?'A':'E')+(i+1)));
+  }
+  expect(await env.DB.prepare('SELECT history_id,audit_id,version=synced FROM sheet_progress').raw())
+    .toEqual([[count,751-count,1]]);
+  expect(await env.DB.prepare('SELECT id FROM attendance_history UNION ALL SELECT id FROM audit').first()).toBeNull();
 });
 
 test('events added during upload survive cleanup and retain their row numbers',async()=>{

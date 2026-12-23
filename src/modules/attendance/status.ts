@@ -46,5 +46,5 @@ export function transition(saved: State | null, action: Action, now: number) {
       next = { day, status: 'left', arrivedAt: state.arrivedAt, leftAt: now };
       break;
   }
-  return { next, notification: action.type === 'move' ? null : action.type };
+  return { next };
 }

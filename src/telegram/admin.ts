@@ -8,18 +8,19 @@ export async function admin(ctx: Context, db: Directory, me: Member) {
   if (!me.is_admin) return;
   const reply = (message:string, keyboard?:InlineKeyboard) =>
     ctx.reply(message,{reply_markup:keyboard,link_preview_options:{is_disabled:true}});
+  const setDialog = (value:Dialog|null) => db.dialog(me.id,value,ctx.update.update_id);
   const cancel = () => new InlineKeyboard().text('Отмена','cancel');
   const confirm = async (dialog:Dialog) => {
     if (dialog.kind==='invite') return;
     dialog.confirmation = crypto.randomUUID();
-    await db.dialog(me.id,dialog);
+    if (!await setDialog(dialog)) return;
     const warning=dialog.kind==='hide'?'\nТекущая отметка сбросится. Подписки и напоминания сохранятся.':'';
     await reply(`${labels[dialog.kind]} · ${dialog.previous}${dialog.name?` → ${dialog.name}`:""}?${warning}`,
       new InlineKeyboard().text('Подтвердить',`yes:${dialog.confirmation}`).text('Отмена','cancel'));
   };
 
   if (text==='cancel') {
-    await db.dialog(me.id,null);
+    if (!await setDialog(null)) return;
     return reply('Отменено');
   }
   if (text.startsWith('yes:')) {
@@ -31,7 +32,7 @@ export async function admin(ctx: Context, db: Directory, me: Member) {
     return reply(ok?'Готово':'Проверьте имя и откройте карточку заново.');
   }
   if (text==='invite') {
-    await db.dialog(me.id,{kind:'invite'});
+    if (!await setDialog({kind:'invite'})) return;
     return reply('Введите имя нового сотрудника.',cancel());
   }
   if (text==='people') {
@@ -57,7 +58,7 @@ export async function admin(ctx: Context, db: Directory, me: Member) {
     }
     const dialog:Dialog = {kind:match[1] as Change,target:target.id,previous:target.name,admin:target.is_admin};
     if (dialog.kind!=='rename') return confirm(dialog);
-    await db.dialog(me.id,dialog);
+    if (!await setDialog(dialog)) return;
     return reply(`Введите новое имя для ${target.name}`,cancel());
   }
   if (ctx.callbackQuery || !me.dialog || me.dialog.confirmation) return;

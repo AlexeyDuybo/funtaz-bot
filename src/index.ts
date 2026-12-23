@@ -33,8 +33,11 @@ function delivery(bot:Bot) {
   };
 }
 
+// Cache only resolved metadata, never a request's in-flight fetch or DB bindings.
+let identity: {token:string; info:Bot['botInfo']} | undefined;
+
 function application(env:Env) {
-  const bot = new Bot(env.BOT_TOKEN);
+  const bot = new Bot(env.BOT_TOKEN,{botInfo:identity?.token===env.BOT_TOKEN ? identity.info : undefined});
   const employees = directory(env.DB);
   bot.use(async ctx=>{
     const from = ctx.from;
@@ -43,7 +46,9 @@ function application(env:Env) {
     const id = ctx.update.update_id;
     const text = ctx.message?.text ?? '';
     const data = ctx.callbackQuery?.data;
-    if (data) await ctx.answerCallbackQuery();
+    if (data) await ctx.answerCallbackQuery().catch(()=>{
+      console.warn('Telegram callback acknowledgement failed');
+    });
     const invite = /^\/start ([a-zA-Z0-9_-]{1,64})$/.exec(text);
     if (invite) await employees.join(from.id,invite[1],id);
     const me = await employees.get(from.id);
@@ -53,11 +58,11 @@ function application(env:Env) {
     if (me.hidden && (text==='🟠 Опаздываю' || text==='🔄 Сменить цех')) return void await main(ctx,me);
     if (text==='🟠 Опаздываю') {
       return void await ctx.reply('Выберите время опоздания',{
-        reply_markup:mainKeyboard(current(me.state,now).status==='present'),
+        reply_markup:mainKeyboard(),
       });
     }
     if (invite || text==='/start' || text==='Назад' || data==='back') {
-      if (me.dialog) await employees.dialog(me.id,null);
+      if (!invite && me.is_admin) await employees.dialog(me.id,null,id);
       return void await main(ctx,me);
     }
     if (data==='refresh' || text==='/status' || text==='👥 Кто на месте?') {
@@ -154,6 +159,7 @@ export default {
       if (from.is_bot!==false && !testBot) return new Response(null);
       const bot = application(env);
       await bot.init();
+      identity={token:env.BOT_TOKEN,info:bot.botInfo};
       await bot.handleUpdate(update);
       return new Response(null);
     } catch {

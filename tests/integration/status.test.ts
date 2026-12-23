@@ -4,21 +4,18 @@ import { current, transition, type Action, type State } from '../../src/modules/
 const start = Date.parse('2026-12-21T08:30:00+03:00');
 const arrive = { type: 'arrive', workshop: 1 } as const;
 
-test('five changes, four notifications, no previous departure on return', () => {
+test('five changes, no previous departure on return', () => {
   const actions: Action[] = [
     { type: 'late', delay: '10' }, arrive, { type: 'move', workshop: 2 },
     { type: 'leave' }, { type: 'arrive', workshop: null },
   ];
   let state: State | null = null;
-  const notifications = [];
   for (const [i, action] of actions.entries()) {
     const result: ReturnType<typeof transition> = transition(state, action, start + i);
     expect(result).not.toBeNull();
     state = result!.next;
-    if (result!.notification) notifications.push(result!.notification);
     if (i === 3) expect(state).toMatchObject({ arrivedAt: start + 1, leftAt: start + 3 });
   }
-  expect(notifications).toEqual(['late', 'arrive', 'leave', 'arrive']);
   expect(state).toEqual({ day: '2026-12-20', status: 'present', arrivedAt: start + 4, workshop: null });
 });
 
@@ -32,7 +29,7 @@ test('reject repeats and stale keys; only an explicit move can change workshop',
   }
   expect(transition(late, { type: 'late', delay: '10' }, start)).toBeNull();
   for (const state of [present, left]) {
-    expect(transition(state, { type: 'late', delay: '10' }, start)).toEqual({next:late,notification:'late'});
+    expect(transition(state, { type: 'late', delay: '10' }, start)).toEqual({next:late});
   }
   expect(transition(present, arrive, start + 1)).toBeNull();
   expect(transition(present, { type: 'arrive', workshop: 2 }, start + 1)).toBeNull();

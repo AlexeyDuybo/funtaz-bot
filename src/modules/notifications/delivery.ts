@@ -18,7 +18,9 @@ export async function notify(db:D1Database, actor:number, name:string, action:Ac
   const {results} = await db.prepare(`SELECT telegram_id FROM employees WHERE id<>?
     AND CASE ? WHEN 'late' THEN late WHEN 'arrive' THEN arrive WHEN 'leave' THEN leave END=1`)
     .bind(actor,action.type).all<{telegram_id:number}>();
-  await Promise.allSettled(results.map(e=>send(e.telegram_id,text)));
+  const deliveries = await Promise.allSettled(results.map(async e=>send(e.telegram_id,text)));
+  const failed = deliveries.filter(d=>d.status==='rejected').length;
+  if (failed) console.warn('Telegram notification failures:',failed);
 }
 
 export async function remind(db:D1Database, now:number, send:Deliver) {
@@ -28,8 +30,15 @@ export async function remind(db:D1Database, now:number, send:Deliver) {
   const weekday = (new Date(now).getUTCDay()+6)%7;
   const {results} = await db.prepare(`UPDATE employees SET reminded_on=?
     WHERE reminder=1 AND (reminder_days & ?)<>0 AND reminded_on IS NOT ?
-    RETURNING telegram_id,hidden`).bind(day,1 << weekday,day).all<{telegram_id:number;hidden:number}>();
-  await Promise.allSettled(results.map(e=>e.hidden
+    RETURNING id,telegram_id,hidden`).bind(day,1 << weekday,day).all<{id:number;telegram_id:number;hidden:number}>();
+  const deliveries = await Promise.allSettled(results.map(async e=>e.hidden
     ? send(e.telegram_id,'Доброе утро! Вы скрыты из списка. Отметки недоступны.')
     : send(e.telegram_id,'Доброе утро! Не забудьте отметиться.',day)));
+  // Reserve before sending to exclude concurrent runs. Release only failed recipients.
+  const failed = results.filter((_,i)=>deliveries[i].status==='rejected').map(e=>e.id);
+  if (failed.length) {
+    await db.prepare(`UPDATE employees SET reminded_on=NULL
+      WHERE reminded_on=? AND id IN (SELECT value FROM json_each(?))`).bind(day,JSON.stringify(failed)).run();
+    throw new Error(`Telegram reminder failures: ${failed.length}`);
+  }
 }

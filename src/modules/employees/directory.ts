@@ -59,9 +59,14 @@ export function directory(db: D1Database) {
       return (await sql(`SELECT id,name,is_admin,hidden,state FROM employees WHERE ${admin} ORDER BY name_key`,actor)
         .all<{id:number;name:string;is_admin:number;hidden:number;state:string|null}>()).results;
     },
-    async dialog(actor:number, value:Dialog|null) {
-      await sql('UPDATE employees SET dialog=? WHERE id=? AND is_admin=1',
-        value ? JSON.stringify(value) : null,actor).run();
+    async dialog(actor:number, value:Dialog|null, update:number) {
+      const op = crypto.randomUUID();
+      const [,changed] = await db.batch([
+        claim(update,op),
+        sql(`UPDATE employees SET dialog=? WHERE id=? AND is_admin=1 AND ${fresh} RETURNING id`,
+          value ? JSON.stringify(value) : null,actor,update,op),
+      ]);
+      return changed.results.length===1;
     },
     async invite(actor:number, input:string, update:number) {
       const name = displayName(input);
@@ -94,6 +99,8 @@ export function directory(db: D1Database) {
         sql(`INSERT INTO employees(telegram_id,name,name_key)
           SELECT ?,name,name_key FROM invitations WHERE hash=? AND ${allowed}`,telegramId,digest,op),
         sql(`DELETE FROM invitations WHERE hash=? AND ${allowed}`,digest,op),
+        // /start with a payload shares the activation's update claim.
+        sql(`UPDATE employees SET dialog=NULL WHERE telegram_id=? AND is_admin=1 AND ${fresh}`,telegramId,update,op),
       ]);
       return audit.results.length === 1;
     },

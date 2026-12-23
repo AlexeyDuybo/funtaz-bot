@@ -21,10 +21,10 @@ export const actions = new Map<string, Action>([
   [workshops[2], { type:'move', workshop:null }],
 ]);
 
-export function mainKeyboard(present:boolean) {
+export function mainKeyboard() {
   const menu = new Keyboard().resized().persistent();
-  if (present) menu.text('🔴 Я ушёл').row().text('🔄 Сменить цех').row();
-  else menu.text('🟢 Пришёл').text('Цех 1').text('Цех 2').row();
+  menu.text('🟢 Пришёл').text('Цех 1').text('Цех 2').row();
+  menu.text('🔴 Я ушёл').text('🔄 Сменить цех').row();
   menu.text('🟠 Опаздываю');
   for (const delay of delays) menu.text(delay);
   menu.row();
@@ -44,7 +44,7 @@ export function main(ctx:Context, me:Member, saved=false) {
     const place=state.workshop?`Цех №${state.workshop}`:'Без цеха';
     text=`Вы на работе · ${place} · ${clock(state.arrivedAt)}`;
   }
-  return ctx.reply(`${saved?'✅ ':''}${text}`,{reply_markup:mainKeyboard(state.status==='present')});
+  return ctx.reply(`${saved?'✅ ':''}${text}`,{reply_markup:mainKeyboard()});
 }
 
 export function more(me:Member, sheet?:string) {
